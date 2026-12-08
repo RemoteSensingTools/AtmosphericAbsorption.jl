@@ -14,7 +14,7 @@ _hitran_dir() = @get_scratch!("hitran")
 
 # Global isotopologue ids for a HITRAN molecule (from the iso_info table).
 _hitran_iso_ids(mol::Integer) =
-    [Int(_ISO_TABLE.global_id[k]) for k in eachindex(_ISO_TABLE.mol) if _ISO_TABLE.mol[k] == mol]
+    [Int(_ISO_COLUMNS.global_id[k]) for k in eachindex(_ISO_COLUMNS.mol) if _ISO_COLUMNS.mol[k] == mol]
 
 # Does the first non-empty line look like a 160-char HITRAN record (not an error page)?
 function _looks_like_par(path)

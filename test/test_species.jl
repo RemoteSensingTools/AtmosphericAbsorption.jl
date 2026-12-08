@@ -1,5 +1,5 @@
 using AtmosphericAbsorption
-using AtmosphericAbsorption.LineLists: resolve_molecule, resolve_isotopologue, molar_mass
+using AtmosphericAbsorption.LineLists: resolve_molecule, resolve_isotopologue, molar_mass, abundance, global_id
 using Test
 # COPAR (the HITRAN CO golden) comes from runtests.jl via the reference_data artifact.
 
@@ -14,6 +14,9 @@ using Test
     @test resolve_isotopologue(:CO2, :main) == 1 && resolve_isotopologue("CO2", 3) == 3  # symbol/string mol
     @test resolve_isotopologue(2, 3) == 3
     @test isotopologue(2, 1) == "(12C)(16O)2"
+    @test (@inferred molar_mass(2, 1)) ≈ 43.98983 atol=1e-5
+    @test (@inferred abundance(2, 1)) ≈ 0.984204 atol=1e-6
+    @test (@inferred global_id(2, 1)) == 7
     @test_throws ArgumentError resolve_isotopologue(2, :nope)
     # overridable mappings (use a free id so we don't clobber a canonical name)
     register_molecule!(:MyMol, 99)
