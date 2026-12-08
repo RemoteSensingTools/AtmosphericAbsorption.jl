@@ -47,6 +47,7 @@ using AtmosphericAbsorption.Crosssections: InterpolationModel, AbscoLUT,
         "off-node grid"  => collect(FT, range(6100.05, 6299.9; length = 777)),
         "table nu grid"  => rng_ν,
         "straddling"     => collect(FT, range(6050.0, 6350.0; length = 333)),
+        "unordered, with repeated edge nodes" => FT[6299.9, 6300, 6100, 6099, 6100, 6301],
     )
 
     for (name, grid) in grids
@@ -93,6 +94,17 @@ using AtmosphericAbsorption.Crosssections: InterpolationModel, AbscoLUT,
         @test one[:, 1] == compute_cross_section(im, grid, qp[3], qT[3])
         empty = compute_cross_section_profile(im, grid, FT[], FT[])
         @test size(empty) == (length(grid), 0)
+        @test size(compute_cross_section_profile(lut, grid, FT[], FT[])) == (length(grid), 0)
+        @test size(compute_cross_section_profile(lut, FT[], qp, qT)) == (0, length(qp))
+    end
+
+    @testset "single ABSCO wavenumber" begin
+        single = AbscoLUT(2, 1, rng_ν[1:1], ps, Tmat, vmrs, σab[1:1,:,:,:]; architecture = Architectures.CPU())
+        grid = FT[6099, 6100, 6101, 6100]
+        batched = compute_cross_section_profile(single, grid, qp, qT; vmr = qv)
+        for k in eachindex(qp)
+            @test batched[:, k] == compute_cross_section(single, grid, qp[k], qT[k]; vmr = qv[k])
+        end
     end
 
     @testset "argument validation" begin

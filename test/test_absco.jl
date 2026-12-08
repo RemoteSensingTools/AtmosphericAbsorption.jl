@@ -67,6 +67,7 @@ using NCDatasets   # enables read_absco (the ABSCO .hdf reader extension)
           compute_cross_section(lut, ν, 500.0, 205.0; vmr = 0.03)
     lut3 = load_absco_lut(path; architecture=AtmosphericAbsorption.Architectures.CPU())
     @test lut3.σ == lut.σ && lut3.architecture isa AtmosphericAbsorption.Architectures.CPU
+    @test !Base.mightalias(lut2.σ,lut3.σ) && !Base.mightalias(lut2.ν,lut3.ν)
 
     # 6. Float32 table stays Float32 end-to-end.
     lut32 = AbscoLUT(2, -1, Float32.(ν), Float32.(p), Float32.(T), Float32.(vmr), Float32.(σ))
@@ -97,10 +98,13 @@ end
 
     @test_throws ArgumentError read_absco(fn)
     weak = read_oco2_absco(fn, :wco2)
+    exact_weak = read_oco2_absco(fn, :wco2;exact_wavenumbers=true)
     strong = read_oco2_absco(fn, :sco2; broadener_vmr=0.03)
     @test weak.ν == Float32.(νf[4:6])
     @test weak.vmr == Float32.(vf)
     @test weak.σ == σf[4:6, :, :, :]
+    @test exact_weak.ν == νf[4:6] && eltype(exact_weak.ν) === Float64
+    @test exact_weak.σ == weak.σ && eltype(exact_weak.σ) === Float32
     @test strong.ν == Float32.(νf[1:3])
     @test strong.vmr == Float32[0.03]
     @test strong.σ == σf[1:3, 2:2, :, :]

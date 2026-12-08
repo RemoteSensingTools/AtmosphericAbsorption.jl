@@ -34,15 +34,18 @@
 
 Cross-sections [cm²/molecule] on `grid` [cm⁻¹] for a VECTOR of query points:
 column `k` of the result is `σ(grid)` at `pressures[k]` [hPa],
-`temperatures[k]` [K] (and, for [`AbscoLUT`](@ref), H₂O broadener `vmr[k]`).
+`temperatures[k]` [K] (and, for [`LineByLineModel`](@ref) or [`AbscoLUT`](@ref),
+the broadener `vmr[k]`). For line-by-line models `vmr` defaults to the model's
+value in each column and the wavenumber grid must be ascending.
 The result is `(length(grid), length(pressures))` on the model's architecture.
 
 The point axis is a flat list: pass one column's layers, or the concatenated
 layers of many columns — batching efficiency scales with the total count.
 
-Fused single-kernel implementations exist for [`InterpolationModel`](@ref) and
-[`AbscoLUT`](@ref) (`interp = :linear`); anything else falls back to
-column-by-column scalar queries with identical results.
+Line-by-line [`LineByLineModel`](@ref) queries use a single ordered summation
+kernel across all columns. The `interp` keyword applies to tabulated models.
+Fused interpolation kernels exist for
+[`InterpolationModel`](@ref) and [`AbscoLUT`](@ref) (`interp = :linear`).
 """
 function compute_cross_section_profile(model::AbstractCrossSectionModel,
                                        grid::AbstractVector,
@@ -65,6 +68,44 @@ function compute_cross_section_profile(model::AbstractCrossSectionModel,
         end
     end
     return reduce(hcat, cols)
+end
+
+@kernel function _line_profile_kernel!(out, @Const(grid), @Const(offset), @Const(ν0),
+                                       @Const(γd), @Const(Γ0), @Const(Γ2), @Const(Δ0),
+                                       @Const(Δ2), @Const(νVC), @Const(η), @Const(Y),
+                                       @Const(S), @Const(istart), @Const(istop), profile, cpf)
+    i, k = @index(Global, NTuple)
+    @inbounds out[i,k] = zero(eltype(out)) + ordered_line_sum(grid[i], i, ν0, γd, Γ0,
+        Γ2, Δ0, Δ2, νVC, η, Y, S, istart, istop, offset[k], offset[k+1]-1, profile, cpf)
+end
+
+function compute_cross_section_profile(model::LineByLineModel{FT}, grid::AbstractVector,
+                                       pressures::AbstractVector, temperatures::AbstractVector;
+                                       vmr = nothing, interp::Symbol = :linear) where {FT}
+    npt = length(pressures)
+    length(temperatures) == npt || throw(ArgumentError(
+        "compute_cross_section_profile: $(npt) pressures vs $(length(temperatures)) temperatures"))
+    vmr === nothing || length(vmr) == npt || throw(ArgumentError(
+        "compute_cross_section_profile: $(npt) pressures vs $(length(vmr)) broadener values"))
+    Ng = length(grid)
+    arch = model.architecture
+    to = array_type(arch)
+    (Ng == 0 || npt == 0) && return to(Matrix{FT}(undef, Ng, npt))
+
+    layers = map(1:npt) do k
+        v = vmr === nothing ? model.vmr : vmr[k]
+        prepare_lines(model, grid, pressures[k], temperatures[k], v, identity)
+    end
+    offset = cumsum([1; [layer.n for layer in layers]])
+    offset[end] == 1 && return to(zeros(FT, Ng, npt))
+    pack(key) = to(reduce(vcat, [getfield(layer,key) for layer in layers]))
+    out = to(Matrix{FT}(undef, Ng, npt))
+    _line_profile_kernel!(devi(arch))(out, to(collect(FT, grid)), to(offset),
+        pack(:ν0), pack(:γd), pack(:Γ0), pack(:Γ2), pack(:Δ0), pack(:Δ2),
+        pack(:νVC), pack(:η), pack(:Y), pack(:S), pack(:istart), pack(:istop),
+        model.profile, model.cpf; ndrange = (Ng, npt))
+    synchronize_if_gpu(arch)
+    return out
 end
 
 # ---------------------------------------------------------------------------
@@ -154,7 +195,7 @@ function compute_cross_section_profile(im::InterpolationModel{FT},
     jp, jp1, fp = _bracket_many(im.p, pressures, FT)
     kt, kt1, ft = _bracket_many(im.T, temperatures, FT)
     Ng = length(grid)
-    out = AT(Matrix{FT}(undef, Ng, npt))
+    out = AT{FT}(undef, Ng, npt)
     (Ng == 0 || npt == 0) && return out
     gridd = grid === im.ν ? im.ν : AT(collect(FT, grid))
     _interp_profile_kernel!(devi(arch))(out, gridd, im.ν, im.σ,
@@ -169,32 +210,58 @@ end
 # AbscoLUT: fused (p, T-per-pressure, vmr) blend + nu resample
 # ---------------------------------------------------------------------------
 
+@inline function _absco_profile_bracket(grid, ν, i)
+    @inbounds begin
+        x = grid[i]
+        n = length(ν)
+        (x < ν[1] || x > ν[n]) && return 0,zero(x),n
+        n == 1 && return 1,zero(x),n
+        lo = _kernel_lower_bracket(ν,x,n)
+        return lo,(x-ν[lo])/(ν[lo+1]-ν[lo]),n
+    end
+end
+
+@inline function _absco_profile_bracket(stencil::Tuple, ::Nothing, i)
+    lower, fraction, n = stencil
+    @inbounds return lower[i],fraction[i],n
+end
+
+@inline function _absco_profile_value(σ, lo, f, n, k, jp, jp1, fp, kv, kv1, fv, itl, itl1, ftl, ith, ith1, fth)
+    iszero(lo) && return zero(eltype(σ))
+    a = _absco_point(σ,lo,k,jp,jp1,fp,kv,kv1,fv,itl,itl1,ftl,ith,ith1,fth)
+    n == 1 && return a
+    b = _absco_point(σ,lo+1,k,jp,jp1,fp,kv,kv1,fv,itl,itl1,ftl,ith,ith1,fth)
+    return (1 - f) * a + f * b
+end
+
 @kernel function _absco_profile_kernel!(out, @Const(grid), @Const(ν), @Const(σ),
                                         @Const(jp), @Const(jp1), @Const(fp),
                                         @Const(kv), @Const(kv1), @Const(fv),
                                         @Const(itl), @Const(itl1), @Const(ftl),
                                         @Const(ith), @Const(ith1), @Const(fth))
     i, k = @index(Global, NTuple)
-    @inbounds begin
-        FT = eltype(out)
-        x = grid[i]
-        n = length(ν)
-        if x < ν[1] || x > ν[n]
-            out[i, k] = zero(FT)
-        else
-            lo = (n == 1) ? 1 : _kernel_lower_bracket(ν, x, n)
-            f = (n == 1) ? zero(FT) : (x - ν[lo]) / (ν[lo+1] - ν[lo])
-            s_lo = _absco_point(σ, lo, k, jp, jp1, fp, kv, kv1, fv,
-                                itl, itl1, ftl, ith, ith1, fth)
-            if n == 1
-                out[i, k] = s_lo
-            else
-                s_hi = _absco_point(σ, lo + 1, k, jp, jp1, fp, kv, kv1, fv,
-                                    itl, itl1, ftl, ith, ith1, fth)
-                out[i, k] = (1 - f) * s_lo + f * s_hi
-            end
-        end
+    lo, f, n = _absco_profile_bracket(grid,ν,i)
+    @inbounds out[i,k] = _absco_profile_value(σ,lo,f,n,k,jp,jp1,fp,kv,kv1,fv,itl,itl1,ftl,ith,ith1,fth)
+end
+
+function _absco_profile_cpu!(out, grid, ν, σ, jp, jp1, fp, kv, kv1, fv, itl, itl1, ftl, ith, ith1, fth)
+    # Each layer uses the same wavelength brackets. Reuse them while writing
+    # each contiguous output column and loading adjacent samples of σ.
+    n = length(ν)
+    lower = zeros(Int,length(grid))
+    fraction = zeros(eltype(out),length(grid))
+    @inbounds for i in eachindex(grid)
+        lo, f, _ = _absco_profile_bracket(grid,ν,i)
+        lower[i], fraction[i] = lo, f
     end
+    return _absco_profile_stencil_cpu!(out,lower,fraction,n,σ,jp,jp1,fp,kv,kv1,fv,itl,itl1,ftl,ith,ith1,fth)
+end
+
+function _absco_profile_stencil_cpu!(out, lower, fraction, n, σ, jp, jp1, fp, kv, kv1, fv, itl, itl1, ftl, ith, ith1, fth)
+    @inbounds for k in axes(out,2), i in axes(out,1)
+        out[i,k] = _absco_profile_value(σ,lower[i],fraction[i],n,k,jp,jp1,fp,kv,kv1,fv,itl,itl1,ftl,ith,ith1,fth)
+    end
+    return out
 end
 
 # One table-nu sample for query point k: T-blend inside each bracketing
@@ -263,10 +330,24 @@ function compute_cross_section_profile(lut::AbscoLUT{FT},
         ith[k] = Int32(i); ith1[k] = Int32(i1); fth[k] = FT(f)
     end
     Ng = length(grid)
-    out = AT(Matrix{FT}(undef, Ng, npt))
+    out = AT{FT}(undef, Ng, npt)
     (Ng == 0 || npt == 0) && return out
-    gridd = grid === lut.ν ? lut.ν : AT(collect(FT, grid))
-    _absco_profile_kernel!(devi(arch))(out, gridd, lut.ν, lut.σ,
+    gridd, nodes = if _absco_host_bracketing(lut)
+        lower, fraction = _absco_spectral_stencil(lut.ν,_absco_host_coordinates(grid),FT)
+        if arch isa Architectures.CPU
+            return _absco_profile_stencil_cpu!(out,lower,fraction,length(lut.ν),lut.σ,jp,jp1,fp,kv,kv1,fv,
+                itl,itl1,ftl,ith,ith1,fth)
+        end
+        (AT(lower),AT(fraction),length(lut.ν)), nothing
+    else
+        coordinates = grid === lut.ν ? lut.ν : AT(collect(FT, grid))
+        if arch isa Architectures.CPU
+            return _absco_profile_cpu!(out,coordinates,lut.ν,lut.σ,jp,jp1,fp,kv,kv1,fv,
+                itl,itl1,ftl,ith,ith1,fth)
+        end
+        coordinates,lut.ν
+    end
+    _absco_profile_kernel!(devi(arch))(out, gridd, nodes, lut.σ,
                                        AT(jp), AT(jp1), AT(fp),
                                        AT(kv), AT(kv1), AT(fv),
                                        AT(itl), AT(itl1), AT(ftl),

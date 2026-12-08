@@ -5,22 +5,26 @@ and `cpf` are singleton type parameters, so the compiler specializes this kernel
 (profile, cpf) with no runtime dispatch — one source, every CPU/CUDA/Metal backend.
 =#
 
-@kernel function _crosssection_kernel!(A, @Const(grid), @Const(ν0), @Const(γd), @Const(Γ0),
-                                       @Const(Γ2), @Const(Δ0), @Const(Δ2), @Const(νVC),
-                                       @Const(η), @Const(Y), @Const(S), @Const(istart), @Const(istop),
-                                       N, profile, cpf)
-    I  = @index(Global, Linear)
-    FT = eltype(A)
-    νI = FT(grid[I])
+@inline function ordered_line_sum(νI::FT, I, ν0, γd, Γ0, Γ2, Δ0, Δ2, νVC, η, Y, S,
+                                  istart, istop, firstline, lastline, profile, cpf) where {FT}
     acc = zero(FT)
-    @inbounds for j in 1:N
+    @inbounds for j in firstline:lastline
         if istart[j] ≤ I ≤ istop[j]
             p = (γd = γd[j], Γ0 = Γ0[j], Γ2 = Γ2[j], Δ0 = Δ0[j],
                  Δ2 = Δ2[j], νVC = νVC[j], η = η[j], Y = Y[j])
             acc += S[j] * evaluate(profile, cpf, νI, ν0[j], p)
         end
     end
-    @inbounds A[I] += acc
+    return acc
+end
+
+@kernel function _crosssection_kernel!(A, @Const(grid), @Const(ν0), @Const(γd), @Const(Γ0),
+                                       @Const(Γ2), @Const(Δ0), @Const(Δ2), @Const(νVC),
+                                       @Const(η), @Const(Y), @Const(S), @Const(istart), @Const(istop),
+                                       N, profile, cpf)
+    I = @index(Global, Linear)
+    @inbounds A[I] += ordered_line_sum(grid[I], I, ν0, γd, Γ0, Γ2, Δ0, Δ2, νVC,
+                                       η, Y, S, istart, istop, 1, N, profile, cpf)
 end
 
 """

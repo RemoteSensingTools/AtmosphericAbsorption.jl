@@ -6,9 +6,9 @@ Rather than resample onto a regular (p, T) cube — which wastes storage on the 
 and interpolate at query time: bracket p, interpolate in each bracketing pressure's own T-axis, blend
 in p and in the broadener VMR, then linear in ν. Querying at an original node returns the stored value
 exactly. Read real ABSCO files with `read_absco` (needs NCDatasets). Like the other cross-section
-models it is architecture-aware: the σ cube / ν nodes live on `array_type(architecture)`, the blend is
-an arch-generic broadcast and the ν-resample is the shared KernelAbstractions kernel — so a query runs
-on CPU or GPU and returns an array there.
+models it is architecture-aware: the σ cube lives on `array_type(architecture)`, the blend is
+an arch-generic broadcast and ν resampling uses KernelAbstractions. Mixed-precision spectral
+coordinates stay on the host and queries return a cross-section array on the selected architecture.
 =#
 
 """
@@ -18,14 +18,15 @@ AER ABSCO tabulated cross-sections on their native grid: `σ[iν, ivmr, iT, ip]`
 wavenumber nodes `ν` [cm⁻¹], ascending pressure nodes `p` [hPa], **per-pressure** temperature nodes
 `T[iT, ip]` in K (the ABSCO temperature grid slides with pressure), and H₂O broadener VMR nodes `vmr`.
 Query with `compute_cross_section(lut, grid, p, T; vmr, interp)`, interpolated in (p, T, vmr) and
-linear in ν — querying at an original node is exact. The σ/ν arrays live on `architecture`. Build from
-a file with [`read_absco`](@ref).
+linear in ν — querying at an original node is exact. The σ array lives on `architecture`. If the
+wavenumbers have a different element type from σ, they stay on the host and only spectral bracket
+indices and interpolation fractions are sent to the device. Build from a file with [`read_absco`](@ref).
 """
-struct AbscoLUT{FT<:AbstractFloat,V<:AbstractVector{FT},
+struct AbscoLUT{FT<:AbstractFloat,V<:AbstractVector{<:AbstractFloat},
                 C<:AbstractArray{FT,4},A<:AbstractArchitecture} <: AbstractCrossSectionModel
     mol::Int
     iso::Int
-    ν::V               # wavenumber nodes [cm⁻¹] (on the architecture)
+    ν::V               # absolute wavenumber nodes [cm⁻¹]
     p::Vector{FT}      # pressure nodes [hPa], ascending (host — bracketed on host)
     T::Matrix{FT}      # T[iT, ip] temperature nodes [K] per pressure, ascending in iT (host)
     vmr::Vector{FT}    # H₂O broadener VMR nodes, ascending (host)
@@ -38,16 +39,61 @@ Base.eltype(::AbscoLUT{FT}) where {FT} = FT
 """
     AbscoLUT(mol, iso, ν, p, T, vmr, σ; architecture=default_architecture())
 
-Assemble an [`AbscoLUT`](@ref), placing the wavenumber nodes `ν` and the cube `σ[iν, ivmr, iT, ip]`
-on `architecture` (the per-pressure `T[iT, ip]`, `p` and broadener `vmr` axes stay on the host, where
-they are bracketed). `read_absco` calls this after reading the file.
+Assemble an [`AbscoLUT`](@ref), placing the cube `σ[iν, ivmr, iT, ip]` on `architecture`.
+Wavenumbers with the same element type as σ also live on `architecture`. Wavenumbers of a different
+type stay on the host for bracketing, like the per-pressure `T[iT, ip]`, `p` and broadener `vmr` axes.
 """
-function AbscoLUT(mol::Integer, iso::Integer, ν::AbstractVector{FT}, p::AbstractVector{FT},
+function AbscoLUT(mol::Integer, iso::Integer, ν::AbstractVector{VT}, p::AbstractVector{FT},
                   T::AbstractMatrix{FT}, vmr::AbstractVector{FT}, σ::AbstractArray{FT,4};
-                  architecture::AbstractArchitecture = default_architecture()) where {FT}
+                  architecture::AbstractArchitecture = default_architecture()) where {VT<:AbstractFloat,FT}
     AT = array_type(architecture)
-    return AbscoLUT(Int(mol), Int(iso), AT(Vector{FT}(ν)), Vector{FT}(p), Matrix{FT}(T),
+    nodes = Vector{VT}(ν)
+    return AbscoLUT(Int(mol), Int(iso), VT === FT ? AT(nodes) : nodes, Vector{FT}(p), Matrix{FT}(T),
                     Vector{FT}(vmr), AT(σ), architecture)
+end
+
+_absco_host_bracketing(lut::AbscoLUT) = eltype(lut.ν) !== eltype(lut)
+
+# Spectral indices and dimensionless fractions are independent of the layer.
+# Preserve the stored node coordinates until after subtraction and division.
+function _absco_spectral_stencil(ν, grid, ::Type{FT}) where {FT}
+    lower = Vector{Int32}(undef,length(grid))
+    fraction = Vector{FT}(undef,length(grid))
+    first_node, last_node = first(ν), last(ν)
+    @inbounds for (i,x) in enumerate(grid)
+        if x < first_node || x > last_node
+            lower[i], fraction[i] = Int32(0), zero(FT)
+        else
+            lo, _, f = _bracket(ν,x)
+            lower[i], fraction[i] = Int32(lo), FT(f)
+        end
+    end
+    return lower,fraction
+end
+
+@inline function _absco_stencil_value(values, lower, fraction, n)
+    iszero(lower) && return zero(eltype(values))
+    @inbounds begin
+        a = values[lower]
+        return n == 1 ? a : (1 - fraction) * a + fraction * values[lower+1]
+    end
+end
+
+@kernel function _absco_stencil_resample!(out, @Const(lower), @Const(fraction), @Const(values))
+    i = @index(Global)
+    @inbounds out[i] = _absco_stencil_value(values,lower[i],fraction[i],length(values))
+end
+
+function _absco_resample(lut::AbscoLUT{FT}, values, grid) where {FT}
+    _absco_host_bracketing(lut) || return _lut_resample(lut.architecture,lut.ν,values,grid)
+    arch = lut.architecture
+    AT = array_type(arch)
+    out = AT{FT}(undef,length(grid))
+    isempty(grid) && return out
+    lower,fraction = _absco_spectral_stencil(lut.ν,_absco_host_coordinates(grid),FT)
+    _absco_stencil_resample!(devi(arch))(out,AT(lower),AT(fraction),values;ndrange=length(grid))
+    synchronize_if_gpu(arch)
+    return out
 end
 
 # σ(ν) at (pressure node ip, broadener node kvi), interpolated in temperature between index it and
@@ -113,7 +159,7 @@ function compute_cross_section(
         σν = @. (1 - fp) * σlo + fp * σhi
     end
     grid === lut.ν && return σν
-    return _lut_resample(lut.architecture, lut.ν, σν, grid)
+    return _absco_resample(lut,σν,grid)
 end
 
 function _sampling_architecture_result(model::AbscoLUT, values)
@@ -122,7 +168,8 @@ end
 
 """
     read_absco(path; scale=1.0, FT=Float32, architecture=default_architecture(),
-               wavenumber_range=nothing, broadener_vmr=:all) -> AbscoLUT
+               wavenumber_range=nothing, broadener_vmr=:all, bracket_wavenumber=false,
+               exact_wavenumbers=false) -> AbscoLUT
 
 Read an AER ABSCO `.hdf` file into an [`AbscoLUT`](@ref) on `architecture`. **Requires NCDatasets**
 (`using NCDatasets` to enable it — the `.hdf` files are HDF5, which NCDatasets reads natively); the
@@ -130,9 +177,12 @@ method lives in a package extension so AtmosphericAbsorption's core stays NetCDF
 
 `wavenumber_range=(νmin, νmax)` reads only that continuous HDF5 slab, which is strongly recommended
 for the disjoint CO₂ and H₂O files. A selection that crosses an internal spectral gap is rejected.
+Set `bracket_wavenumber=true` to include the source nodes that bracket both requested endpoints
+and require the full range to lie inside one continuous band.
 `broadener_vmr=:all` retains the complete H₂O foreign-broadening axis; passing an exact tabulated VMR
-(for example `0`) extracts only that node. `FT=Float32` keeps the table and all interpolation arithmetic
-in single precision, including when `architecture=GPU()`.
+(for example `0`) extracts only that node. `FT=Float32` keeps the table and its interpolation
+arithmetic in single precision. Set `exact_wavenumbers=true` to keep the source Float64 wavenumbers
+for host-side bracketing and use `FT` interpolation weights, including on `GPU()`.
 """
 function read_absco end
 
@@ -170,14 +220,33 @@ function save_absco_lut(path::AbstractString, lut::AbscoLUT)
 end
 
 """
-    load_absco_lut(path; architecture=nothing) -> AbscoLUT
+    load_absco_lut(path; architecture=nothing, FT=nothing, exact_wavenumbers=false) -> AbscoLUT
 
-Restore an [`AbscoLUT`](@ref) written by [`save_absco_lut`](@ref). Pass an `architecture` to move
-the spectral grid and cross-section table to that CPU or GPU architecture while loading.
+Restore an [`AbscoLUT`](@ref) written by [`save_absco_lut`](@ref). Pass `architecture` to select
+CPU or GPU and `FT` to convert the table and thermodynamic axes. To load a Float64 LUT as
+`FT=Float32` while preserving its original absolute spectral coordinates, pass
+`exact_wavenumbers=true`. This option requires a stored Float64 wavenumber axis. If the saved
+LUT already has wavenumbers of a different precision from its table, that axis is preserved.
 """
-function load_absco_lut(path::AbstractString; architecture=nothing)
+function load_absco_lut(path::AbstractString; architecture=nothing,
+                        FT::Union{Nothing,Type{<:AbstractFloat}}=nothing, exact_wavenumbers::Bool=false)
     lut = open(Serialization.deserialize, path)
-    architecture === nothing && return lut
-    return AbscoLUT(lut.mol, lut.iso, Array(lut.ν), lut.p, lut.T, lut.vmr, Array(lut.σ);
-                    architecture)
+    if exact_wavenumbers && eltype(lut.ν) !== Float64
+        throw(ArgumentError("exact_wavenumbers requires stored Float64 ABSCO wavenumbers"))
+    end
+    architecture === nothing && FT === nothing && return lut
+    arch = something(architecture,lut.architecture)
+    T = something(FT,eltype(lut))
+    # Serialization already owns the dense host arrays in a standard CPU LUT.
+    if T === eltype(lut) && arch isa Architectures.CPU && lut isa AbscoLUT &&
+       lut.architecture isa Architectures.CPU && lut.ν isa Vector && lut.σ isa Array
+        return lut
+    end
+    ν = Array(lut.ν)
+    if !(exact_wavenumbers || _absco_host_bracketing(lut) || eltype(ν) === T)
+        ν = T.(ν)
+    end
+    σ = lut.σ isa Array ? lut.σ : Array(lut.σ)
+    T === eltype(lut) && return AbscoLUT(lut.mol,lut.iso,ν,lut.p,lut.T,lut.vmr,σ;architecture=arch)
+    return AbscoLUT(lut.mol,lut.iso,ν,T.(lut.p),T.(lut.T),T.(lut.vmr),T.(σ);architecture=arch)
 end

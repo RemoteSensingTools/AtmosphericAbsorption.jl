@@ -20,6 +20,18 @@ fetch_hitran_nonvoigt
 load_hitran_nonvoigt
 ```
 
+## Solar reference spectra
+
+```@docs
+ToonLineList
+fetch_toon_lines
+solar_transmittance
+SolarTransmission
+generate_solar_transmission
+save_solar_transmission
+load_solar_transmission
+```
+
 ## Species notation
 
 Name molecules and isotopologues with the backend-agnostic notation (see the
@@ -68,8 +80,45 @@ broadener third axis); `read_absco` needs NCDatasets (`using NCDatasets`). Runs 
 AbscoLUT
 read_absco
 read_oco2_absco
+generate_absorption_cross_section
 save_absco_lut
 load_absco_lut
+```
+
+Weighted layer sums `Σₖ wₖc σ(ν; pₖ, Tₖ, qₖ)` reduce to weighted sums of table
+spectra at the thermodynamic corners the layers reach. Callers can batch the
+node sums of many soundings on a device and interpolate them with a spectral
+stencil computed on the host in Float64: (1) reduce each sounding's layers with
+`weighted_absco_corners`, (2) bracket its wavenumbers with
+`absco_spectral_stencil`, (3) evaluate the corner sums over
+`stencil_node_range` with `weighted_absco_node_sums!`, which runs in the
+table's value type on its architecture, and (4) interpolate the node sums with
+`interpolate_node_sums!`, or inside a caller's kernel with `stencil_value`.
+`batch_stencils` joins the stencils of several soundings into one matrix
+stencil, which `Adapt.adapt` moves to a device.
+
+```@docs
+AbscoCornerWeights
+weighted_absco_corners
+ncorner_columns
+absco_node_wavenumbers
+SpectralNodes
+crosses_spectral_gap
+AbstractSpectralInterpolation
+LinearSpectralInterpolation
+CatmullRomSpectralInterpolation
+spectral_stencil_reach
+AbstractSpectralStencil
+LinearSpectralStencil
+CatmullRomSpectralStencil
+spectral_interpolation
+absco_spectral_stencil
+batch_stencils
+stencil_node_range
+stencil_query_count
+stencil_value
+weighted_absco_node_sums!
+interpolate_node_sums!
 ```
 
 ## Tabulated cross-sections (HITRAN `.xsc`)
@@ -97,6 +146,7 @@ AtmosphericAbsorption.LineShapes.lorentz
 AtmosphericAbsorption.LineShapes.voigt
 AtmosphericAbsorption.LineShapes.HumlicekWeideman32
 AtmosphericAbsorption.LineShapes.ErfcxCPF
+AtmosphericAbsorption.LineShapes.dw
 ```
 
 ## Partition functions (advanced)

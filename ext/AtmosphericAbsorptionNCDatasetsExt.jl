@@ -8,13 +8,16 @@ module AtmosphericAbsorptionNCDatasetsExt
 using NCDatasets
 using AtmosphericAbsorption: AbscoLUT
 import AtmosphericAbsorption: read_absco
+using AtmosphericAbsorption.Crosssections: _absco_bracketing_range
 using AtmosphericAbsorption.Architectures: default_architecture, AbstractArchitecture
 
 function read_absco(path::AbstractString; scale::Real = 1.0,
                     FT::Type{<:AbstractFloat} = Float32,
                     architecture::AbstractArchitecture = default_architecture(),
                     wavenumber_range = nothing,
-                    broadener_vmr = :all)
+                    bracket_wavenumber::Bool = false,
+                    broadener_vmr = :all,
+                    exact_wavenumbers::Bool = false)
     NCDataset(path) do ds
         # Locate the Gas_NN_Absorption cube by name (robust to how Gas_Index is stored — string,
         # zero-padded or numeric) and take the molecule id from that name.
@@ -23,9 +26,15 @@ function read_absco(path::AbstractString; scale::Real = 1.0,
         i === nothing && error("read_absco: no `Gas_NN_Absorption` variable found in $path")
         csname = names[i]
         molnum = parse(Int, match(r"Gas_(\d+)_Absorption", csname).captures[1])
-        νall = Vector{Float64}(Array(ds["Wavenumber"]))            # source coordinate is Float64
+        νsource = ds["Wavenumber"]
+        if exact_wavenumbers && Base.nonmissingtype(eltype(νsource)) !== Float64
+            throw(ArgumentError("exact_wavenumbers requires stored Float64 ABSCO wavenumbers"))
+        end
+        νall = Vector{Float64}(Array(νsource))
         νindices = if wavenumber_range === nothing
             eachindex(νall)
+        elseif bracket_wavenumber
+            _absco_bracketing_range(νall, extrema(wavenumber_range)...)
         else
             νlo, νhi = extrema(wavenumber_range)
             lo = searchsortedfirst(νall, νlo)
@@ -55,7 +64,7 @@ function read_absco(path::AbstractString; scale::Real = 1.0,
         end
 
         νselected = νall[νindices]
-        if length(νselected) > 2
+        if (isnothing(wavenumber_range) || !bracket_wavenumber) && length(νselected) > 2
             spacing = diff(νselected)
             nominal = minimum(spacing)
             any(spacing .> 2nominal) && throw(ArgumentError(
@@ -71,7 +80,7 @@ function read_absco(path::AbstractString; scale::Real = 1.0,
         scale == 1 || (σ = σ .* FT(scale))
         T   = Matrix{FT}(Array(ds["Temperature"]))                  # (T_idx, P)
         p   = Vector{FT}(Array(ds["Pressure"])) ./ 100              # Pa → hPa
-        ν   = FT.(νselected)                                         # cm⁻¹
+        ν   = exact_wavenumbers ? νselected : FT.(νselected)        # cm⁻¹
         vmr = vmrall[vmrindices]
         # NCDatasets reverses the file's C dim order, so the cube must arrive as (ν, broadener, T, P);
         # fail loudly rather than silently mis-look-up if a file ever differs.

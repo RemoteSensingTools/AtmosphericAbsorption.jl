@@ -19,7 +19,11 @@ end
 
 function prepare(model::LineByLineModel{FT}, grid::AbstractVector,
                  pressure::Real, temperature::Real; vmr::Real = model.vmr) where {FT}
-    (; lines, partition, wing_cutoff, architecture) = model
+    prepare_lines(model, grid, pressure, temperature, vmr, array_type(model.architecture))
+end
+
+function prepare_lines(model::LineByLineModel{FT}, grid, pressure, temperature, vmr, to) where {FT}
+    (; lines, partition, wing_cutoff) = model
     vmr    = FT(vmr)
     T, p   = FT(temperature), FT(pressure)
     Tref   = FT(lines.meta.T_ref)
@@ -45,7 +49,6 @@ function prepare(model::LineByLineModel{FT}, grid::AbstractVector,
     νVC = similar(ν0); η = similar(ν0); Y = similar(ν0); S = similar(ν0)
     istart = Vector{Int32}(undef, n); istop = similar(istart)
     Qcache = Dict{Tuple{Int32,Int32},FT}()   # partition ratio per (mol, iso)
-    Ng = length(grid)
 
     @inbounds for (k, j) in enumerate(active)
         ν0j = lines.ν0[j]
@@ -68,11 +71,11 @@ function prepare(model::LineByLineModel{FT}, grid::AbstractVector,
         νVC[k] = lines.νVC[j] * pratio;          η[k] = lines.η[j]
         Y[k]  = lines.Y_LM[j] * pratio * (Tref / T)^lines.n_Y_LM[j]        # line mixing ∝ p
         νs = ν0j + Δ0j
-        istart[k] = clamp(searchsortedfirst(grid, νs - wing_cutoff), 1, Ng)
-        istop[k]  = clamp(searchsortedlast(grid, νs + wing_cutoff), 1, Ng)
+        # Preserve an empty interval when the shifted wing is outside the sampled grid.
+        istart[k] = searchsortedfirst(grid, νs - wing_cutoff)
+        istop[k]  = searchsortedlast(grid, νs + wing_cutoff)
     end
 
-    to = array_type(architecture)
     return PreparedLines(to(ν0), to(γd), to(Γ0), to(Γ2), to(Δ0), to(Δ2),
                          to(νVC), to(η), to(Y), to(S), to(istart), to(istop), n)
 end

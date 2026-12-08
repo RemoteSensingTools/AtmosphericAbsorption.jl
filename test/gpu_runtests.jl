@@ -27,6 +27,33 @@ else
     nothing
 end
 
+include("test_line_profiles.jl")
+include("test_absco_exact_wavenumbers.jl")
+include("test_absco_subcolumns.jl")
+@testset "Signed linear ABSCO subcolumns on CUDA" begin
+    arch isa GPU && check_absco_subcolumns(arch)
+end
+include("test_absco_layer_sums.jl")
+@testset "Public weighted ABSCO layer sums on CUDA" begin
+    if arch isa GPU
+        check_absco_layer_sums(arch)
+        check_absco_layer_sums_device(arch)
+        check_catmull_rom_stencil(arch)
+        check_subcolumns_host_wavenumbers(arch)
+    end
+end
+@testset "Exact wavenumber ABSCO matches the CPU reference on GPU" begin
+    isnothing(arch) || check_exact_absco(arch)
+end
+
+@testset "Batched line profiles match the scalar GPU oracle" begin
+    if !isnothing(arch)
+        for FT in (arch isa MetalGPU ? (Float32,) : (Float32,Float64))
+            check_line_profiles(arch,FT)
+        end
+    end
+end
+
 @testset "GPU kernel matches CPU" begin
     if arch === nothing
         @info "No functional CUDA/Metal backend found; nothing to test."
