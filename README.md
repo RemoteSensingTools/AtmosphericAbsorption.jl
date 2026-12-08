@@ -8,7 +8,7 @@ radiative transfer — a standalone successor to vSmartMOM's `Absorption` module
 - Advanced line shapes: Voigt → speed-dependent Voigt → Hartmann-Tran, plus line mixing.
 - Water-vapor continuum (MT_CKD) and CIA.
 - One KernelAbstractions compute core running on CPU, CUDA, and Metal.
-- Type-stable and correct in both Float32 and Float64 to machine precision.
+- Type-stable in Float32 and Float64. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative).
 - Validated against [hapi2](https://github.com/hitranonline/hapi2) as a golden-file benchmark.
 
 ## Status

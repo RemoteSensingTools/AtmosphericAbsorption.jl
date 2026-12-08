@@ -107,7 +107,7 @@ grid = collect(6300.0:0.01:6400.0)
 σ    = compute_cross_section(model, grid, 500.0, 250.0)
 ```
 
-The `load_lines` keywords let you trim the line list as you read it: `ν_min`/`ν_max` clip the spectral range, `min_strength` drops weak lines below a chosen intensity, and `mol`/`iso` restrict to a specific molecule or isotopologue. Passing `FT=Float32` produces a Float32 line list and a fully Float32 pipeline — handy for GPU runs and matched to the Float64 result to machine precision.
+The `load_lines` keywords let you trim the line list as you read it: `ν_min`/`ν_max` clip the spectral range, `min_strength` drops weak lines below a chosen intensity, and `mol`/`iso` restrict to a specific molecule or isotopologue. Passing `FT=Float32` produces a Float32 line list and a fully Float32 pipeline — handy for GPU runs. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative).
 
 ## What you get back
 

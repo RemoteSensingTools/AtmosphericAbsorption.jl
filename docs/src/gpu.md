@@ -61,7 +61,7 @@ lines32 = load_lines(port; mol=2, iso=1, ν_min=6300, ν_max=6400, FT=Float32)
 
 A `Float32` line list gives a **Float32-clean** pipeline: the line parameters, the model, and the computed cross-section all stay `Float32`, with no accidental Float64 promotion anywhere along the way. This matters on Metal, where any stray `Float64` would either fail or silently fall back.
 
-`Float64` (the default) and `Float32` agree to machine precision on real cases — the single-precision path is a true fast path, not an approximation. Pick `Float32` for speed and for Metal; keep `Float64` when you want the reference result.
+`Float64` is the default. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative). Pick `Float32` for speed and for Metal; keep `Float64` when you want the reference result.
 
 ```julia
 # Float32 end-to-end on Apple Silicon

@@ -145,6 +145,6 @@ The line-shape implementations are validated against **HAPI**, the HITRAN refere
 
 - Voigt cross-sections on real CO₂/H₂O match HAPI to ≤ 5×10⁻³.
 - Hartmann-Tran and speed-dependent Voigt match HAPI's `pcqsdhc` to ~1×10⁻⁶.
-- GPU results equal CPU results to machine precision, and the Float32 pipeline matches Float64 to machine precision.
+- GPU results equal CPU results to machine precision. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative).
 
 So you can move up the profile family — Voigt → speed-dependent Voigt → Hartmann-Tran — purely on physical-accuracy grounds, confident that each shape reproduces the HITRAN reference.

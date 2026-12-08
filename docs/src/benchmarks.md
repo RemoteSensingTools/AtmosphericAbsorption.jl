@@ -61,7 +61,7 @@ So on a single core, treat the package as *a peer of `hapi2`*, not a leap — th
 
 **On the GPU, the comparison changes character.** The exact same kernel — no rewrite, only `architecture=GPU()` — runs on CUDA and lands **55–460× faster than `hapi2`**, which has no GPU path at all. The GPU advantage widens as the window grows, because more lines × more points is exactly the regime that saturates the A100's throughput while leaving the CPU and `hapi2` to grind serially. At the `full` cutoff the GPU is still only **10.1 ms** against `hapi2`'s **4691 ms**.
 
-**Float32 roughly halves GPU time again.** Loading the line list with `FT=Float32` produces a Float32-clean pipeline (no silent Float64 promotion), which on the A100 cuts memory traffic and runtime by about half with no measurable accuracy loss versus the Float64 path:
+**Float32 roughly halves GPU time again.** Loading the line list with `FT=Float32` produces a Float32-clean pipeline (no silent Float64 promotion), which on the A100 cuts memory traffic and runtime by about half. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative). For example:
 
 ```julia
 lines32 = load_lines(port; mol=2, iso=1, ν_min=6000, ν_max=6400, FT=Float32)

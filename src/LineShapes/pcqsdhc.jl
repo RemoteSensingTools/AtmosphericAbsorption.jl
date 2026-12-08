@@ -9,19 +9,32 @@ dependence, νVC velocity-changing frequency, η correlation. With Γ2=Δ2=νVC=
 reduces exactly to the Voigt profile.
 =#
 
+# Shared A/B-term pattern of PART 2 and PART 4 (two CPF evaluations at Z1, Z2).
+@inline _aterm(rpi, cte, W1, W2) = rpi * cte * (W1 - W2)
+@inline function _bterm(rpi, csqrtY, c2t, Z1, W1, Z2, W2)
+    h = _cdiv(rpi, 2 * csqrtY)
+    return _cdiv(-1 + h * (1 - Z1^2) * W1 - h * (1 - Z2^2) * W2, c2t)
+end
+
 """
     pcqsdhc(cpf, ν0, γd, Γ0, Γ2, Δ0, Δ2, νVC, η, ν) -> Complex
 
 Complex normalized pCqSDHC line shape at wavenumber `ν` for a line at `ν0` with Doppler
 HWHM `γd`. `real` is the line profile (cm), `imag` is used by first-order line mixing.
-"""
-# Shared A/B-term pattern of PART 2 and PART 4 (two CPF evaluations at Z1, Z2).
-@inline _aterm(rpi, cte, W1, W2) = rpi * cte * (W1 - W2)
-@inline function _bterm(rpi, csqrtY, c2t, Z1, W1, Z2, W2)
-    h = rpi / (2 * csqrtY)
-    return (-1 + h * (1 - Z1^2) * W1 - h * (1 - Z2^2) * W2) / c2t
-end
+All arithmetic is in the argument type `FT`.
 
+Known Float32 limits, not corrected here:
+1. The detuning `Δν = ν − ν0` is formed from `ν` and `ν0` in Float32, so it carries
+   their rounding: one ulp is 9.8e-4 cm⁻¹ at 13100 cm⁻¹ (O₂ A band), a sizeable
+   fraction of a Doppler half width there. Pass Float64 where the detuning must be
+   finer.
+2. With speed dependence (`Γ2` or `Δ2` nonzero), the shape is built from the
+   difference W1 − W2 of two CPF values, which cancels in the line wings; the
+   Float32 profile `real` then has relative errors of 1e-4 to 1.5e-2 there (about
+   8e-4 nine wavenumbers from a 0.02 cm⁻¹-wide Hartmann-Tran line), while the line
+   core keeps a few 1e-7. Without speed dependence the profile is a single CPF
+   value and stays within a few 1e-7.
+"""
 @inline function pcqsdhc(cpf::AbstractCPF, ν0::FT, γd::FT, Γ0::FT, Γ2::FT,
                          Δ0::FT, Δ2::FT, νVC::FT, η::FT, ν::FT) where {FT}
     cte = FT(SQRT_LN2) / γd
@@ -36,31 +49,31 @@ end
         Z1 = (im * Δ + c0t) * cte
         W1 = w(cpf, im * Z1)
         Aterm = rpi * cte * W1
-        Bterm = abs(Z1) ≤ 4000 ?
+        Bterm = _cabs(Z1) ≤ 4000 ?
             rpi * cte * ((1 - Z1^2) * W1 + Z1 / rpi) :
-            cte * (rpi * W1 + FT(0.5) / Z1 - FT(0.75) / Z1^3)
+            cte * (rpi * W1 + _cdiv(FT(0.5), Z1) - _cdiv(FT(0.75), Z1^3))
     else
-        X      = (im * Δ + c0t) / c2t
-        Y      = inv((2 * cte * c2t)^2)
+        X      = _cdiv(im * Δ + c0t, c2t)
+        Y      = _cinv((2 * cte * c2t)^2)
         csqrtY = (Γ2 - im * Δ2) / (2 * cte * (1 - η) * (Γ2^2 + Δ2^2))
-        if abs(X) ≤ FT(3e-8) * abs(Y)                     # PART 2
+        if _cabs(X) ≤ FT(3e-8) * _cabs(Y)                     # PART 2
             Z1 = (im * Δ + c0t) * cte
             Z2 = sqrt(X + Y) + csqrtY
             W1, W2 = w(cpf, im * Z1), w(cpf, im * Z2)
             Aterm = _aterm(rpi, cte, W1, W2)
             Bterm = _bterm(rpi, csqrtY, c2t, Z1, W1, Z2, W2)
-        elseif abs(Y) ≤ FT(1e-15) * abs(X)                # PART 3: large-c2t asymptotic (unphysical for real spectra)
+        elseif _cabs(Y) ≤ FT(1e-15) * _cabs(X)                # PART 3: large-c2t asymptotic (unphysical for real spectra)
             sqrtXY = sqrt(X + Y)
             W1 = w(cpf, im * sqrtXY)
-            if abs(sqrt(X)) ≤ 4000
+            if _cabs(sqrt(X)) ≤ 4000
                 sqrtX = sqrt(X)
                 Wb = w(cpf, im * sqrtX)
-                Aterm = (2rpi / c2t) * (1 / rpi - sqrtX * Wb)
-                Bterm = (1 / c2t) * (-1 + 2rpi * (1 - X - 2Y) * (1 / rpi - sqrtX * Wb)
+                Aterm = _cdiv(2rpi, c2t) * (1 / rpi - sqrtX * Wb)
+                Bterm = _cinv(c2t) * (-1 + 2rpi * (1 - X - 2Y) * (1 / rpi - sqrtX * Wb)
                                         + 2rpi * sqrtXY * W1)
             else
-                Aterm = (1 / c2t) * (1 / X - FT(1.5) / X^2)
-                Bterm = (1 / c2t) * (-1 + (1 - X - 2Y) * (1 / X - FT(1.5) / X^2)
+                Aterm = _cinv(c2t) * (_cinv(X) - _cdiv(FT(1.5), X^2))
+                Bterm = _cinv(c2t) * (-1 + (1 - X - 2Y) * (_cinv(X) - _cdiv(FT(1.5), X^2))
                                         + 2rpi * sqrtXY * W1)
             end
         else                                              # PART 4 (the general case)
@@ -72,7 +85,8 @@ end
         end
     end
 
-    return Aterm / (FT(π) * (1 - (νVC - η * (c0 - FT(1.5) * c2)) * Aterm + η * c2 * Bterm))
+    # Complex quotients go through `_cdiv`/`_cinv` so Float32 shapes stay in Float32.
+    return _cdiv(Aterm, FT(π) * (1 - (νVC - η * (c0 - FT(1.5) * c2)) * Aterm + η * c2 * Bterm))
 end
 
 # Uniform per-line entry points (see profiles.jl). Each profile is pCqSDHC with a subset

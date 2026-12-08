@@ -28,7 +28,7 @@ features:
     details: HITRAN (direct download, incl. authenticated non-Voigt parameters) and ExoMol behind one interface; provenance-tracked caching.
     link: /data_sources
   - title: One kernel, every device
-    details: The same KernelAbstractions kernel runs on CPU, CUDA, and Metal, in Float32 and Float64 to machine precision. ~55–460× faster than hapi2 on a GPU.
+    details: The same KernelAbstractions kernel runs on CPU, CUDA, and Metal, in Float32 and Float64; Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. ~55–460× faster than hapi2 on a GPU.
     link: /gpu
 ---
 ```
@@ -69,7 +69,7 @@ Julia 1.10+. GPU support loads automatically when `CUDA.jl` (NVIDIA) or `Metal.j
 - **Authenticated non-Voigt parameters** (Hartmann-Tran / speed-dependent / line-mixing)
   from HITRANonline.
 - **MT_CKD** water-vapor continuum and **CIA** collision-induced absorption.
-- **CPU / CUDA / Metal** from one kernel; **Float32 & Float64** to machine precision.
+- **CPU / CUDA / Metal** from one kernel; **Float32 & Float64**. Float32 agrees with Float64 to a few 1e-7 relative in Voigt line cores. Known limits: detuning rounded to 1 Float32 ulp (9.8e-4 cm⁻¹ at 13100 cm⁻¹), SDV/HT wings lose accuracy to W1−W2 cancellation (1e-4 to 1.5e-2 relative).
 - **Partition functions** (latest TIPS-2021, with TIPS-2017, and ExoMol) driving the
   line-strength temperature dependence.
 
