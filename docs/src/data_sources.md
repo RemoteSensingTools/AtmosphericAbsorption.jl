@@ -190,8 +190,106 @@ six-product builder and deployment validator are `benchmark/build_oco2_absco_lut
 `benchmark/validate_oco2_absco_luts.jl`; validation covers raw-node equality, independent off-node
 linear interpolation, Float32 CPU/GPU parity, temperature leave-one-out transmission, and timings.
 
+## Solar Fraunhofer lines
+
+`ToonLineList` reads the empirical GGG `.108` format. `solar_transmittance` synthesizes a
+dimensionless, continuum-normalized solar spectrum on an increasing vacuum wavenumber
+grid in cm⁻¹. The optional download pins the SHA-256 of JPL's 53,050-line 2024 edition.
+
+```julia
+using AtmosphericAbsorption
+lines = ToonLineList(fetch_toon_lines())
+ν = 12940.0:0.01:12970.0
+integrated = solar_transmittance(lines, ν)                    # reflected sunlight
+center = solar_transmittance(lines, ν; disk_fraction=0.0)     # solar disk center
+```
+
+For an instrument looking directly at part of the Sun, set the fraction of solar **diameter**
+admitted by its field of view (0 for the disk-center limit, 1 for the full disk). The empirical
+line parameters depend on this fraction, and solar rotation broadens the lines. To reproduce
+GGG's original 90 cm⁻¹ search outside a requested window, pass `line_margin=90`. The default
+also includes distant lines whose wings reach the window, as in a full spectral atlas.
+Convert vacuum wavelength in nm to wavenumber as `1e7 / λ`. Absolute irradiance requires
+a separate continuum model. [Toon's JPL spectra and line list](https://mark4sun.jpl.nasa.gov/toon/solar/solar_spectrum.html)
+
+For repeated fits, prepare a [`SolarTransmission`](@ref) once over the required
+rest-frame interval, including any margin for Doppler and wavelength calibration.
+The prepared spectrum provides a cubic interpolant in the requested spectral
+coordinate. Save its nodes and provenance for future processes or orbits.
+
+```julia
+spectrum = generate_solar_transmission(2024, 756.5, 758.5, 1.0)
+save_solar_transmission("oco-a-band-solar.tsv", spectrum)
+
+solar = load_solar_transmission("oco-a-band-solar.tsv")
+solar(757.25)
+solar.([757.25, 757.27, 757.30])
+```
+
+Wavelength in nm is the default. For wavenumber bounds and queries in cm⁻¹ use
+`coordinate=:wavenumber_cm1`. The interpolant accepts both endpoints and rejects
+queries beyond them. To work offline, pass a local file or parsed list with the
+`linelist` keyword. `spacing` sets a maximum step in the chosen coordinate.
+
+The reference harness uses the [upstream GGG calculation](https://github.com/TCCON/GGG/blob/c00c09d28e934f3702611daad0e0fff29b0e9108/src/comn/solar_pts.f) as an independent check. To repeat the comparisons,
+run `test/reference/toon_reference.jl` with the inputs listed in its header. Across the
+3,270,001 samples of each published 2024 spectrum (600–33,300 cm⁻¹, 0.01 cm⁻¹ spacing),
+the maximum absolute differences in historical mode were 5.26 × 10⁻⁶ at disk center and
+5.29 × 10⁻⁶ for the full disk. JPL tabulates five decimal places. In the OCO A band the
+maximum difference from GGG was below 1.1 × 10⁻⁷ at disk fractions 0.25, 0.50 and 0.75.
+
 ## Provenance and reproducibility
 
 Every cached artifact carries a `.meta.toml` sidecar recording its source, molecule/isotopologue, spectral window, and edition or line-list version. This lets you confirm — months later, or on another machine — exactly which spectroscopic data underlies a cross-section, and is the recommended way to track data versions in reproducible workflows. Query it at runtime with `source_metadata(port, mol, iso)`.
 
 It also tells you which HITRAN edition to cite: please cite the edition behind your results. See [Citing](citing.md) for the references.
+
+### Reuse an ABSCO band across orbits
+
+Stage the continuous spectral band once from local ABSCO files, allowing
+enough coverage for the instrument response and Doppler shifts. The band
+keeps the native spectral nodes and all pressure, temperature, and broadener
+nodes by default.
+
+```julia
+using AtmosphericAbsorption, NCDatasets
+
+# One-time staging from the local ABSCO 5.2 distribution
+co2 = generate_absorption_cross_section(:CO2, v"5.2", 1597.5, 1606.5;
+                                        directory="/path/to/v5.2_final")
+save_absco_lut("co2_weak_v52.absco", co2.lut)
+
+# In later jobs, reuse the band and evaluate each sounding's own Met state.
+lut = load_absco_lut("co2_weak_v52.absco")
+co2 = generate_absorption_cross_section(lut, 1597.5, 1606.5)
+σ = co2(850.0, 284.0; vmr=0.012)  # hPa, K, H₂O broadener mole fraction
+σ([1600.03, 1600.06])             # cross sections in cm² per molecule
+co2(1599.91, 750.0, 273.0; vmr=0.009)
+```
+
+### Use Float32 cross sections with the original wavenumbers
+
+For a closely sampled band, keep the source `Float64` wavenumbers to place
+queries within the original spectral intervals. The CPU calculates the index
+and fraction from the absolute wavenumbers in cm⁻¹. The GPU uses `Int32`
+indices and `Float32` fractions with the `Float32` cross sections.
+
+```julia
+using AtmosphericAbsorption, NCDatasets
+
+# Stage from raw ABSCO, or convert a saved LUT with original Float64 wavenumbers.
+raw = read_oco2_absco("co2_v52.hdf", :wco2; FT=Float32, exact_wavenumbers=true)
+lut = load_absco_lut("co2_weak_v52.absco"; FT=Float32, exact_wavenumbers=true)
+save_absco_lut("co2_weak_exact_axis.absco", lut)
+
+# Load the saved Float32 table and retain its Float64 host axis.
+using CUDA
+gpu = load_absco_lut("co2_weak_exact_axis.absco"; architecture=GPU())
+```
+
+Use the original file when a saved LUT contains rounded `Float32`
+wavenumbers. `exact_wavenumbers=true` requires a stored `Float64` axis.
+When constructing a table from arrays, pass native `Float64` values as `ν`
+and `Float32` arrays as `p`, `T`, `vmr` and `σ` to
+`AbscoLUT(mol, iso, ν, p, T, vmr, σ; architecture=CPU())`. Save and load
+this table with the same calls shown above.
