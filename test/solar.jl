@@ -1,5 +1,5 @@
 using AtmosphericAbsorption: ToonLineList, solar_transmittance, generate_solar_transmission,
-                            save_solar_transmission, load_solar_transmission
+                            save_solar_transmission, load_solar_transmission, solar_transmittance!
 using CodecZlib: GzipCompressorStream
 using JET: @test_opt
 using SHA: sha256
@@ -119,6 +119,17 @@ end
         @test spectrum.metadata.source_sha256 == bytes2hex(sha256(read(input)))
         @test spectrum.metadata.spacing <= 0.0001
         file = joinpath(dir, "transmission.tsv")
+        # Dense descending and mixed queries exercise both the bracket walk and
+        # binary-search fallback. The caller stores the samples in Float32.
+        queries = [last(spectrum.grid), first(spectrum.grid), reverse(spectrum.grid[2:11])...]
+        output = Vector{Float32}(undef,length(queries))
+        @test solar_transmittance!(output,spectrum,(x for x in queries)) === output
+        @test isequal(output,Float32.(spectrum.(queries)))
+        midpoints = [(x+y)/2 for (x,y) in zip(spectrum.grid[1:end-1],spectrum.grid[2:end])]
+        output64 = similar(midpoints)
+        @test isequal(solar_transmittance!(output64,spectrum,midpoints),spectrum.(midpoints))
+        @test_throws DimensionMismatch solar_transmittance!(zeros(1),spectrum,midpoints)
+        @test_throws DomainError solar_transmittance!(zeros(1),spectrum,[first(spectrum.grid)-1])
         @test save_solar_transmission(file, spectrum) == file
         bytes = read(file)
         rm(input)

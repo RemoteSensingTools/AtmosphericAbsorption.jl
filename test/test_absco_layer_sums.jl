@@ -38,6 +38,11 @@ function check_absco_layer_sums(arch)
 
     corners = weighted_absco_corners(lut,pressure,temperature,broadener,columns)
     @test corners isa AbscoCornerWeights{Float32}
+    work = AbscoCornerWorkspace()
+    reused = @inferred weighted_absco_corners(lut,pressure,temperature,broadener,columns;workspace=work)
+    empty_column = weighted_absco_corners(lut,pressure,temperature,broadener,zero(columns[:,1:1]);workspace=work)
+    @test isempty(empty_column.weights)
+    @test (reused.starts,reused.offsets,reused.weights) == (corners.starts,corners.offsets,corners.weights)
     @test @inferred(ncorner_columns(corners)) == 3
     nodes = absco_node_wavenumbers(lut)
     @test nodes isa Vector{Float64} && nodes == Float64.(Array(lut.ν))
@@ -192,6 +197,13 @@ function check_catmull_rom_stencil(arch)
     @test maximum(abs,vec(sum(Float64.(s32.weights);dims=1)) .- 1) < 4eps(Float32)
     on = findall(in(nodes),q)
     @test all(i -> sort(abs.(s32.weights[:,i])) == Float32[0,0,0,1],on)
+    # The same brackets and stored weights must work for descending and
+    # nonmonotone queries, including long jumps and repeated nodes.
+    for order in (reverse(eachindex(q)), [1,length(q),5,5,2,8,4,9,3])
+        reordered = absco_spectral_stencil(cr,nodes,q[order],Float32)
+        @test reordered.lower == s32.lower[order]
+        @test isequal(reordered.weights,s32.weights[:,order])
+    end
     # On uniform nodes the weights are those of the Catmull–Rom spline.
     uniform = collect(13000.0:0.01:13000.1)
     mid = absco_spectral_stencil(cr,uniform,[(uniform[4]+uniform[5])/2],Float64)

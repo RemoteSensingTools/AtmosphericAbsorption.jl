@@ -30,7 +30,7 @@ using .Continuum
 # Compute backends
 export AbstractArchitecture, CPU, GPU, MetalGPU, default_architecture, array_type
 export ToonLineList, fetch_toon_lines, solar_transmittance
-export SolarTransmission, generate_solar_transmission, save_solar_transmission, load_solar_transmission
+export SolarTransmission, solar_transmittance!, generate_solar_transmission, save_solar_transmission, load_solar_transmission
 # Line-shape math (evaluate is an internal kernel helper — not exported)
 export AbstractLineProfile, Doppler, Lorentz, Voigt, SpeedDependentVoigt,
        Rautian, SpeedDependentRautian, HartmannTran,
@@ -53,7 +53,7 @@ export AbstractCrossSectionModel, LineByLineModel, compute_cross_section,
        InterpolationModel, build_interpolation_model,
        save_interpolation_model, load_interpolation_model,
        AbscoLUT, read_absco, read_oco2_absco, save_absco_lut, load_absco_lut,
-       AbscoCornerWeights, weighted_absco_corners, ncorner_columns,
+       AbscoCornerWeights, AbscoCornerWorkspace, weighted_absco_corners, ncorner_columns,
        absco_node_wavenumbers, absco_spectral_stencil, weighted_absco_node_sums!,
        AbstractSpectralInterpolation, LinearSpectralInterpolation, AbstractSpectralStencil, LinearSpectralStencil, stencil_node_range, stencil_query_count,
        CatmullRomSpectralInterpolation, CatmullRomSpectralStencil, spectral_stencil_reach, SpectralNodes, crosses_spectral_gap,

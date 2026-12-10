@@ -1,3 +1,4 @@
+using .Crosssections: spectral_lower
 using DataInterpolations: CubicSpline, derivative
 import TOML
 
@@ -36,11 +37,21 @@ function solar_interpolant(coordinate, grid, transmission, metadata)
     return SolarTransmission(coordinate, grid, transmission, metadata, slopes)
 end
 
-function (spectrum::SolarTransmission)(x::Real)
+function check_solar_coordinate(spectrum::SolarTransmission, x)
     grid = spectrum.grid
     first(grid) <= x <= last(grid) ||
         throw(DomainError(x, "solar spectrum covers [$(first(grid)), $(last(grid))] $(spectrum.coordinate)"))
-    i = searchsortedlast(grid, x)
+    return nothing
+end
+
+function (spectrum::SolarTransmission)(x::Real)
+    check_solar_coordinate(spectrum,x)
+    i = searchsortedlast(spectrum.grid,x)
+    return solar_spline_value(spectrum,x,i)
+end
+
+@inline function solar_spline_value(spectrum::SolarTransmission,x,i)
+    grid = spectrum.grid
     @inbounds begin
         left = spectrum.transmission[i]
         x == grid[i] && return left
@@ -57,6 +68,26 @@ function (spectrum::SolarTransmission)(x::Real)
     end
 end
 (spectrum::SolarTransmission)(x::AbstractVector{<:Real}) = map(spectrum, x)
+
+"""
+    solar_transmittance!(out, spectrum::SolarTransmission, coordinates)
+
+Evaluate the solar spline at each coordinate into a caller-owned vector.
+Coordinates use the spline's units and can be supplied as an iterator with a
+known length. Successive queries reuse the preceding spectral bracket.
+Spline arithmetic uses the original node precision before storing in `out`.
+"""
+function solar_transmittance!(out::AbstractVector, spectrum::SolarTransmission, coordinates)
+    length(out) == length(coordinates) || throw(DimensionMismatch("one output per spectral coordinate"))
+    k = 1
+    for (j,x) in zip(eachindex(out),coordinates)
+        check_solar_coordinate(spectrum,x)
+        k = spectral_lower(spectrum.grid,x,k)
+        @inbounds out[j] = solar_spline_value(spectrum,x,k)
+    end
+    return out
+end
+
 
 solar_coordinate_units(coordinate) =
     coordinate === :wavelength_nm ? "nm" :

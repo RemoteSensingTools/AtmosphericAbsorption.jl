@@ -52,6 +52,23 @@ function build_interpolation_model(model::LineByLineModel{FT}, ν::AbstractVecto
     return InterpolationModel(AT(νv), ps, Ts, AT(σh), FT(vmr), architecture)
 end
 
+# Reuse the previous bracket on a dense grid. Bound the walk so a sparse
+# query or a jump between bands still costs only one binary search.
+@inline function spectral_lower(nodes, x, previous)
+    n = length(nodes)
+    @inbounds for _ in 1:4
+        if isless(x,nodes[previous])
+            previous == 1 && break
+            previous -= 1
+        elseif previous < n && !isless(x,nodes[previous+1])
+            previous += 1
+        else
+            return previous
+        end
+    end
+    return searchsortedlast(nodes,x)
+end
+
 # Lower bracket index + interpolation fraction of x in ascending `nodes`, clamped so that both `i`
 # and `i+1` are valid (single-node grids return fraction 0). Host-side scalar helper (p/T/vmr axes).
 @inline function _bracket(nodes, x)

@@ -27,6 +27,7 @@ ToonLineList
 fetch_toon_lines
 solar_transmittance
 SolarTransmission
+solar_transmittance!
 generate_solar_transmission
 save_solar_transmission
 load_solar_transmission
@@ -99,6 +100,7 @@ stencil, which `Adapt.adapt` moves to a device.
 
 ```@docs
 AbscoCornerWeights
+AbscoCornerWorkspace
 weighted_absco_corners
 ncorner_columns
 absco_node_wavenumbers

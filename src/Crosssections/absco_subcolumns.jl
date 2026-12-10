@@ -6,9 +6,31 @@ function _weighted_absco_endpoints(nodes,value)
     return ((lo,1-f),(hi,f))
 end
 
-function _weighted_absco_corners(lut::AbscoLUT{FT}, pressure, temperature, broadener, columns) where {FT}
+"""
+    AbscoCornerWorkspace()
+
+Reusable host storage for accumulating the thermodynamic corner weights of a
+single ABSCO lookup. Give each concurrently prepared sounding its own workspace.
+Returned corner weights own their storage and remain valid when it is reused.
+"""
+struct AbscoCornerWorkspace
+    totals::Vector{Float64}
+end
+AbscoCornerWorkspace() = AbscoCornerWorkspace(Float64[])
+
+corner_totals(::Nothing, dims) = zeros(Float64,dims)
+function corner_totals(work::AbscoCornerWorkspace, dims)
+    n = prod(dims)
+    length(work.totals) < n && resize!(work.totals,n)
+    used = view(work.totals,1:n)
+    fill!(used,0.0)
+    return reshape(used,dims)
+end
+
+function _weighted_absco_corners(lut::AbscoLUT{FT}, pressure, temperature, broadener, columns,
+                                 workspace=nothing) where {FT}
     nν,nv,nt,np = size(lut.σ)
-    weights = zeros(Float64,nv,nt,np,size(columns,2))
+    weights = corner_totals(workspace,(nv,nt,np,size(columns,2)))
     @inbounds for layer in eachindex(pressure)
         for (ip,wp) in _weighted_absco_endpoints(lut.p,pressure[layer]),
             (it,wt) in _weighted_absco_endpoints(view(lut.T,:,ip),temperature[layer]),

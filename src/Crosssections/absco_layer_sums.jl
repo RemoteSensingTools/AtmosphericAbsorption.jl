@@ -56,7 +56,7 @@ Base.firstindex(corners::AbscoCornerWeights) = 1
 Base.lastindex(corners::AbscoCornerWeights) = ncorner_columns(corners)
 
 """
-    weighted_absco_corners(lut, pressure, temperature, broadener, columns) -> AbscoCornerWeights
+    weighted_absco_corners(lut, pressure, temperature, broadener, columns; workspace=nothing) -> AbscoCornerWeights
 
 Reduce the weighted layer sums `Σₖ columns[k,c] σ(ν; pressure[k],
 temperature[k], broadener[k])` of `lut` to weights of its thermodynamic table
@@ -64,16 +64,17 @@ corners. The interpolation follows the table's linear pressure, temperature and
 broadener brackets, with values clamped to the table axes. Corner weights are
 accumulated in Float64 and stored in the table's value type. Pressures and
 temperatures must be finite and positive, broadener fractions in [0, 1] and
-column weights finite.
+column weights finite. Pass an [`AbscoCornerWorkspace`](@ref) to reuse the
+host accumulation buffer.
 """
-function weighted_absco_corners(lut::AbscoLUT, pressure, temperature, broadener, columns::AbstractMatrix)
+function weighted_absco_corners(lut::AbscoLUT, pressure, temperature, broadener, columns::AbstractMatrix; workspace=nothing)
     size(columns,1) == length(pressure) == length(temperature) == length(broadener) ||
         throw(DimensionMismatch("each layer needs pressure, temperature, broadener and column weights"))
     all(p -> isfinite(p) && p > 0,pressure) || throw(ArgumentError("invalid layer pressure"))
     all(t -> isfinite(t) && t > 0,temperature) || throw(ArgumentError("invalid layer temperature"))
     all(x -> isfinite(x) && 0 <= x <= 1,broadener) || throw(ArgumentError("invalid broadener profile"))
     all(isfinite,columns) || throw(ArgumentError("invalid column weights"))
-    starts, offsets, weights = _weighted_absco_corners(lut,pressure,temperature,broadener,columns)
+    starts, offsets, weights = _weighted_absco_corners(lut,pressure,temperature,broadener,columns,workspace)
     return AbscoCornerWeights(starts,offsets,weights,absco_axes_fingerprint(lut))
 end
 
@@ -353,15 +354,20 @@ function absco_spectral_stencil(::CatmullRomSpectralInterpolation, spectral::Spe
     first_bracket, last_bracket = 1 + CATMULL_ROM_LEFT_REACH, n - 1 - CATMULL_ROM_RIGHT_REACH
     lower = zeros(Int32,length(ν))
     weights = zeros(FT,CATMULL_ROM_STENCIL_NODES,length(ν))
+    k = first_bracket
+    checked = 0
     for (i,x) in enumerate(ν)
         first(nodes) <= x <= last(nodes) || continue
         nodes[first_bracket] <= x <= nodes[last_bracket+1] ||
             throw(ArgumentError("a Catmull–Rom stencil needs $CATMULL_ROM_LEFT_REACH table node below and " *
                                 "$CATMULL_ROM_RIGHT_REACH above the bracket of every query; $x cm⁻¹ lies in the " *
                                 "first or last bracket of the table nodes $(first(nodes))–$(last(nodes)) cm⁻¹"))
-        k = clamp(searchsortedlast(nodes,x),first_bracket,last_bracket)
-        _crosses_gap(spectral,k-CATMULL_ROM_LEFT_REACH:k+CATMULL_ROM_RIGHT_REACH) &&
-            throw(ArgumentError("a Catmull–Rom stencil at $x cm⁻¹ would read across a gap in the table nodes"))
+        k = clamp(spectral_lower(nodes,x,k),first_bracket,last_bracket)
+        if k != checked
+            _crosses_gap(spectral,k-CATMULL_ROM_LEFT_REACH:k+CATMULL_ROM_RIGHT_REACH) &&
+                throw(ArgumentError("a Catmull–Rom stencil at $x cm⁻¹ would read across a gap in the table nodes"))
+            checked = k
+        end
         lower[i] = Int32(k)
         t = (x - nodes[k]) / (nodes[k+1] - nodes[k])
         for (j,w) in enumerate(_catmull_rom_weights(nodes,k,t))
