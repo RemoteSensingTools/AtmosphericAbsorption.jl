@@ -1,6 +1,6 @@
 name = "AtmosphericAbsorption"
 uuid = "e0e35e18-ffce-4906-90bd-929a5e163038"
-version = "0.2.0"
+version = "0.2.1"
 authors = ["Christian Frankenberg <cfranken@caltech.edu> and contributors"]
 
 [deps]
