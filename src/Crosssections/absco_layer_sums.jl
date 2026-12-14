@@ -323,7 +323,6 @@ whose weights are computed in Float64 before they are rounded to `FT`. A
 plain node vector is validated on every call; pass a [`SpectralNodes`](@ref)
 to validate a table's nodes and find its gaps once.
 """
-# A plain node vector is validated here, once per call; `SpectralNodes` once per table.
 absco_spectral_stencil(scheme::AbstractSpectralInterpolation, nodes::AbstractVector{Float64},
                        ν::AbstractVector{Float64}, ::Type{FT}) where FT =
     absco_spectral_stencil(scheme,SpectralNodes(nodes),ν,FT)
