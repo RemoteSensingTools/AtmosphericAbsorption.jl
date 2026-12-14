@@ -96,7 +96,8 @@ stencil computed on the host in Float64: (1) reduce each sounding's layers with
 table's value type on its architecture, and (4) interpolate the node sums with
 `interpolate_node_sums!`, or inside a caller's kernel with `stencil_value`.
 `batch_stencils` joins the stencils of several soundings into one matrix
-stencil, which `Adapt.adapt` moves to a device.
+stencil, which `Adapt.adapt` moves to a device; `batch_stencils!` writes the
+same batch into a reused `StencilBatchStorage`.
 
 ```@docs
 AbscoCornerWeights
@@ -116,6 +117,8 @@ CatmullRomSpectralStencil
 spectral_interpolation
 absco_spectral_stencil
 batch_stencils
+StencilBatchStorage
+batch_stencils!
 stencil_node_range
 stencil_query_count
 stencil_value

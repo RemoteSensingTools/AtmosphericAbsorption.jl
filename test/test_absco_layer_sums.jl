@@ -103,6 +103,13 @@ function check_absco_layer_sums(arch)
     @test stencil_node_range(batch) == stencil_node_range(stencil)
     @test stencil_value(k -> host[k-first_node+1,1],batch,2,2) == candidate[3,1]
     @test_throws ArgumentError batch_stencils([stencil],2)
+    # Reused storage gives the batch of new arrays, also after a larger batch wrote there.
+    storage, short = StencilBatchStorage{Float32}(), [absco_spectral_stencil(linear,nodes,q[2:3],Float32)]
+    batch_stencils!(storage,[stencil,stencil])
+    reused, fresh = batch_stencils!(storage,short,length(q)), batch_stencils(short,length(q))
+    @test isequal(reused.lower,fresh.lower) && isequal(reused.fraction,fresh.fraction)
+    # The larger batch's values do not survive in the padding of the shorter one.
+    @test all(iszero,reused.lower[3:end,1]) && all(x -> x === 0.0f0,reused.fraction[3:end,1])
     # Batched stencils index queries per grid, so they have no single query count.
     @test_throws MethodError stencil_query_count(batch)
     @test_throws DimensionMismatch LinearSpectralStencil(Int32[1,2],Float32[0])
@@ -268,6 +275,11 @@ function check_catmull_rom_stencil(arch)
     @test stencil_value(k -> host[k,1],batch,2,2) == Array(out)[3,1]
     @test stencil_node_range(batch) == stencil_node_range(stencil)
     @test_throws MethodError stencil_query_count(batch)
+    storage, short = StencilBatchStorage{Float32}(), [absco_spectral_stencil(cr,lut,q[2:3])]
+    batch_stencils!(storage,[stencil,stencil])
+    reused, fresh = batch_stencils!(storage,short,length(q)), batch_stencils(short,length(q))
+    @test isequal(reused.lower,fresh.lower) && isequal(reused.weights,fresh.weights)
+    @test all(iszero,reused.lower[3:end,1]) && all(x -> x === 0.0f0,reused.weights[:,3:end,1])
     # Validated nodes give the same stencil as a plain node vector.
     validated = SpectralNodes(lut)
     @test validated == ν && !any(validated.gap)

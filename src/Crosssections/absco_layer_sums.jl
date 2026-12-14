@@ -409,33 +409,94 @@ absco_spectral_stencil(scheme::AbstractSpectralInterpolation, lut::AbscoLUT, ν:
 One stencil whose column `j` holds the single-grid stencil `stencils[j]`,
 padded to `nquery` queries that lie outside the table (value zero), so a
 kernel evaluates query `i` of grid `j` with `stencil_value(value, stencil, i, j)`.
-The padding has `lower = 0` (and zero weights).
+The padding has `lower = 0` (and zero weights). [`batch_stencils!`](@ref)
+writes the same batch into reused storage.
 """
 function batch_stencils end
 
-function batch_stencils(stencils::AbstractVector{<:LinearSpectralStencil{FT,<:AbstractVector}},
-                        nquery::Integer=maximum(s -> length(s.lower),stencils;init=0)) where FT
+"""
+    StencilBatchStorage{FT}()
+
+Reusable host vectors for the batches of [`batch_stencils!`](@ref): the
+lower node indices (`Int32`) and the weights in the table's value type `FT`.
+They grow when a batch needs more and are never shrunk. Give each task that
+batches stencils concurrently its own storage.
+"""
+struct StencilBatchStorage{FT}
+    lower::Vector{Int32}
+    weights::Vector{FT}
+end
+StencilBatchStorage{FT}() where FT = StencilBatchStorage{FT}(Int32[],FT[])
+
+"""
+    batch_stencils!(storage::StencilBatchStorage, stencils, nquery = longest query grid) -> AbstractSpectralStencil
+
+The batch of [`batch_stencils`](@ref), equal value for value, with arrays
+that are the leading parts of the vectors of `storage` (reshaped contiguous
+views) instead of new arrays. The padding of every column is written again on
+each call, so no value of an earlier batch remains. The batch is valid until
+`storage` is used again; `Adapt.adapt` moves it to a device as any stencil.
+"""
+function batch_stencils! end
+
+# The leading `prod(dims)` elements of `v` as an array of `dims`, growing `v` when it is shorter.
+function leading_array(v::Vector, dims::Dims)
+    n = prod(dims)
+    length(v) < n && resize!(v,n)
+    return reshape(view(v,1:n),dims)
+end
+
+_check_batch(stencils,nquery) =
     all(s -> length(s.lower) <= nquery,stencils) || throw(ArgumentError("a stencil has more than $nquery queries"))
-    lower, fraction = zeros(Int32,nquery,length(stencils)), zeros(FT,nquery,length(stencils))
+
+# Copy each stencil into its column and write the padding below it.
+function _fill_linear_batch!(lower, fraction, stencils)
     for (j,s) in enumerate(stencils)
         n = length(s.lower)
         copyto!(view(lower,1:n,j),s.lower)
+        fill!(view(lower,n+1:size(lower,1),j),zero(Int32))
         copyto!(view(fraction,1:n,j),s.fraction)
+        fill!(view(fraction,n+1:size(fraction,1),j),zero(eltype(fraction)))
     end
     return LinearSpectralStencil(lower,fraction)
 end
-
-function batch_stencils(stencils::AbstractVector{<:CatmullRomSpectralStencil{FT,<:AbstractVector}},
-                        nquery::Integer=maximum(s -> length(s.lower),stencils;init=0)) where FT
-    all(s -> length(s.lower) <= nquery,stencils) || throw(ArgumentError("a stencil has more than $nquery queries"))
-    lower = zeros(Int32,nquery,length(stencils))
-    weights = zeros(FT,CATMULL_ROM_STENCIL_NODES,nquery,length(stencils))
+function _fill_catmull_rom_batch!(lower, weights, stencils)
     for (j,s) in enumerate(stencils)
         n = length(s.lower)
         copyto!(view(lower,1:n,j),s.lower)
+        fill!(view(lower,n+1:size(lower,1),j),zero(Int32))
         copyto!(view(weights,:,1:n,j),s.weights)
+        fill!(view(weights,:,n+1:size(weights,2),j),zero(eltype(weights)))
     end
     return CatmullRomSpectralStencil(lower,weights)
+end
+
+const SingleLinearStencils{FT} = AbstractVector{<:LinearSpectralStencil{FT,<:AbstractVector}}
+const SingleCatmullRomStencils{FT} = AbstractVector{<:CatmullRomSpectralStencil{FT,<:AbstractVector}}
+_longest(stencils) = maximum(s -> length(s.lower),stencils;init=0)
+
+function batch_stencils(stencils::SingleLinearStencils{FT}, nquery::Integer=_longest(stencils)) where FT
+    _check_batch(stencils,nquery)
+    return _fill_linear_batch!(Matrix{Int32}(undef,nquery,length(stencils)),Matrix{FT}(undef,nquery,length(stencils)),stencils)
+end
+function batch_stencils!(storage::StencilBatchStorage{FT}, stencils::SingleLinearStencils{FT},
+                         nquery::Integer=_longest(stencils)) where FT
+    _check_batch(stencils,nquery)
+    dims = (Int(nquery),length(stencils))
+    return _fill_linear_batch!(leading_array(storage.lower,dims),leading_array(storage.weights,dims),stencils)
+end
+
+function batch_stencils(stencils::SingleCatmullRomStencils{FT}, nquery::Integer=_longest(stencils)) where FT
+    _check_batch(stencils,nquery)
+    return _fill_catmull_rom_batch!(Matrix{Int32}(undef,nquery,length(stencils)),
+                                    Array{FT}(undef,CATMULL_ROM_STENCIL_NODES,nquery,length(stencils)),stencils)
+end
+function batch_stencils!(storage::StencilBatchStorage{FT}, stencils::SingleCatmullRomStencils{FT},
+                         nquery::Integer=_longest(stencils)) where FT
+    _check_batch(stencils,nquery)
+    lower = leading_array(storage.lower,(Int(nquery),length(stencils)))
+    weights = leading_array(storage.weights,(CATMULL_ROM_STENCIL_NODES,Int(nquery),length(stencils)))
+    return _fill_catmull_rom_batch!(lower,weights,stencils)
 end
 
 """

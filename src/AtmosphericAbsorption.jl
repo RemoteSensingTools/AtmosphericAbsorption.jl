@@ -57,7 +57,7 @@ export AbstractCrossSectionModel, LineByLineModel, compute_cross_section,
        absco_node_wavenumbers, absco_spectral_stencil, weighted_absco_node_sums!,
        AbstractSpectralInterpolation, LinearSpectralInterpolation, AbstractSpectralStencil, LinearSpectralStencil, stencil_node_range, stencil_query_count,
        CatmullRomSpectralInterpolation, CatmullRomSpectralStencil, spectral_stencil_reach, SpectralNodes, crosses_spectral_gap,
-       spectral_interpolation, batch_stencils, stencil_value, interpolate_node_sums!,
+       spectral_interpolation, batch_stencils, batch_stencils!, StencilBatchStorage, stencil_value, interpolate_node_sums!,
        generate_absorption_cross_section
 # Continuum (CIA + MT_CKD water vapor)
 export CIATable, parse_cia_file, load_cia, cia_cross_section, cia_cross_section!,
