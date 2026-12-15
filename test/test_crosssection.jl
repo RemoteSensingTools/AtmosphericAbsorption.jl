@@ -30,6 +30,32 @@ end
         @test isapprox(σ, ref; rtol = FT === Float64 ? 1e-12 : 1e-5)
     end
 
+    @testset "subtract_pedestal: the local line contribution ($FT)" for FT in (Float32, Float64)
+        full = LineByLineModel(oneline_db(FT), flatpf(FT); profile = Voigt(), wing_cutoff = FT(25))
+        loc  = LineByLineModel(oneline_db(FT), flatpf(FT); profile = Voigt(), wing_cutoff = FT(25),
+                               subtract_pedestal = true)
+        grid = collect(FT, 970:FT(0.05):1030)
+        σf = compute_cross_section(full, grid, 1013.25, 296.0)
+        σl = compute_cross_section(loc, grid, 1013.25, 296.0)
+        γd = doppler_hwhm(FT, 1000, 44, 296)
+        ped = FT(1e-21) * voigt(HumlicekWeideman32(), FT(25), γd, FT(SQRT_LN2) * FT(0.1) / γd)
+        inside = abs.(grid .- FT(1000)) .<= FT(25)
+        @test all(isapprox.(σf[inside] .- σl[inside], ped; atol = 16eps(FT) * maximum(σf)))
+        @test all(iszero, σl[.!inside])
+        @test minimum(σl) >= -16eps(FT) * ped
+
+        # a line selected only through the pressure-shift padding, whose shifted window ends
+        # just before the grid, must not touch the grid's first point
+        edge = LineByLineModel(oneline_db(FT; ν0 = 994.99, δ_air = -0.01), flatpf(FT);
+                               wing_cutoff = FT(5), subtract_pedestal = true)
+        @test all(iszero, compute_cross_section(edge, collect(FT, 1000:FT(0.5):1010), 1013.25, 296.0))
+
+        # the batched profile path subtracts the same pedestal
+        prof = compute_cross_section_profile(loc, grid, [1013.25, 500.0], [296.0, 250.0])
+        @test prof[:, 1] ≈ σl
+        @test prof[:, 2] ≈ compute_cross_section(loc, grid, 500.0, 250.0)
+    end
+
     @testset "lines add and respect the wing cutoff ($FT)" for FT in (Float32, Float64)
         db = LineDatabase(; mol = Int32[2, 2], iso = Int32[1, 1], ν0 = FT[1000, 1000.5],
                           S = FT[1e-21, 2e-21], E_lower = FT[0, 0], g_upper = FT[1, 1],

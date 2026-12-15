@@ -73,10 +73,10 @@ end
 @kernel function _line_profile_kernel!(out, @Const(grid), @Const(offset), @Const(ν0),
                                        @Const(γd), @Const(Γ0), @Const(Γ2), @Const(Δ0),
                                        @Const(Δ2), @Const(νVC), @Const(η), @Const(Y),
-                                       @Const(S), @Const(istart), @Const(istop), profile, cpf)
+                                       @Const(S), @Const(P), @Const(istart), @Const(istop), profile, cpf)
     i, k = @index(Global, NTuple)
     @inbounds out[i,k] = zero(eltype(out)) + ordered_line_sum(grid[i], i, ν0, γd, Γ0,
-        Γ2, Δ0, Δ2, νVC, η, Y, S, istart, istop, offset[k], offset[k+1]-1, profile, cpf)
+        Γ2, Δ0, Δ2, νVC, η, Y, S, P, istart, istop, offset[k], offset[k+1]-1, profile, cpf)
 end
 
 function compute_cross_section_profile(model::LineByLineModel{FT}, grid::AbstractVector,
@@ -102,7 +102,7 @@ function compute_cross_section_profile(model::LineByLineModel{FT}, grid::Abstrac
     out = to(Matrix{FT}(undef, Ng, npt))
     _line_profile_kernel!(devi(arch))(out, to(collect(FT, grid)), to(offset),
         pack(:ν0), pack(:γd), pack(:Γ0), pack(:Γ2), pack(:Δ0), pack(:Δ2),
-        pack(:νVC), pack(:η), pack(:Y), pack(:S), pack(:istart), pack(:istop),
+        pack(:νVC), pack(:η), pack(:Y), pack(:S), pack(:P), pack(:istart), pack(:istop),
         model.profile, model.cpf; ndrange = (Ng, npt))
     synchronize_if_gpu(arch)
     return out
