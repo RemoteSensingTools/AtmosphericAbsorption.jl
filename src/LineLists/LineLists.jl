@@ -13,6 +13,7 @@ using DataInterpolations: CubicSpline
 using Scratch: @get_scratch!
 using Printf: @sprintf, @printf
 import Downloads, SHA, Dates, TOML
+using ..CachedFiles: install_file
 using ..Constants: T_REF, P_REF, C_LIGHT, C2_RAD
 using ..PartitionFunctions: AbstractPartitionFunction, TIPS2017PF, TIPS2021PF, TabulatedPF, pf_name
 
@@ -28,6 +29,7 @@ include("interface.jl")
 include("columnar.jl")
 include("ports/hitran/isotope_data.jl")
 include("ports/hitran/par_parser.jl")
+include("ports/hitran/cache.jl")
 include("ports/hitran/HitranPort.jl")
 include("ports/hitran/auth.jl")
 include("ports/hitran/download.jl")

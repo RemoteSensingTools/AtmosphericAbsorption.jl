@@ -16,10 +16,9 @@ function fetch_toon_lines()
     digest = "4713d3c20b86b6d74f0ebf017067a953584ea56ee9456cd74c56197ffc1a1e5c"
     verified(file) = isfile(file) && bytes2hex(open(sha256, file)) == digest
     verified(path) && return path
-    mktempdir(directory) do staging
-        tmp = download("https://mark4sun.jpl.nasa.gov/toon/solar/" * filename, joinpath(staging, filename))
-        verified(tmp) || error("SHA-256 mismatch for the 2024 Toon solar line list")
-        Base.Filesystem.rename(tmp, path)
+    install_file(path) do partial
+        download("https://mark4sun.jpl.nasa.gov/toon/solar/" * filename, partial)
+        verified(partial) || error("SHA-256 mismatch for the 2024 Toon solar line list")
     end
     return path
 end

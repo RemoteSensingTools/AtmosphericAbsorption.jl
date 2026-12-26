@@ -37,7 +37,7 @@ function _cached(dir, name, url; optional = false)
     dest = joinpath(dir, name)
     isfile(dest) && return dest
     try
-        Downloads.download(url, dest)
+        install_file(partial -> Downloads.download(url, partial), dest)
     catch e
         optional && return dest          # e.g. a linelist with no .broad
         rethrow(e)

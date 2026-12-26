@@ -11,6 +11,7 @@ module AtmosphericAbsorption
 
 include("Architectures/Architectures.jl")
 include("Constants/Constants.jl")
+include("CachedFiles.jl")
 include("LineShapes/LineShapes.jl")
 include("PartitionFunctions/PartitionFunctions.jl")
 include("LineLists/LineLists.jl")
@@ -21,6 +22,7 @@ include("solar.jl")
 include("solar_transmission.jl")
 
 using .Architectures
+using .CachedFiles: install_file
 using .LineShapes
 using .PartitionFunctions
 using .LineLists

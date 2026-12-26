@@ -31,7 +31,7 @@ end
 
 HitranPort(path::AbstractString; edition::AbstractString = "HITRAN2016") =
     HitranPort(String(path), String(edition))
-HitranPort(; edition::AbstractString = "HITRAN2024") = HitranPort("", String(edition))
+HitranPort(; edition::AbstractString = HITRAN_EDITION) = HitranPort("", String(edition))
 
 """
     load_lines(port::HitranPort; mol=:ALL, iso=:ALL, ν_min=0.0, ν_max=Inf,

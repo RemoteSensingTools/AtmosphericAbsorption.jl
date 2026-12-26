@@ -152,8 +152,9 @@ into the scratch cache, returning the local path. Reused on subsequent calls.
 function fetch_hitran_xsc(filename::AbstractString; force::Bool = false)
     dir = @get_scratch!("hitran_xsec"); path = joinpath(dir, filename)
     (force || !isfile(path) || filesize(path) == 0) || return path
-    Downloads.download("https://hitran.org/data/xsec/$filename", path)
-    (isfile(path) && filesize(path) > 0) ||
-        (rm(path; force = true); error("HITRAN xsc download failed for $filename"))
+    install_file(path) do partial
+        Downloads.download("https://hitran.org/data/xsec/$filename", partial)
+        filesize(partial) > 0 || error("HITRAN xsc download failed for $filename")
+    end
     return path
 end

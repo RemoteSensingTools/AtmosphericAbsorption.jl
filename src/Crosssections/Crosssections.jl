@@ -15,6 +15,7 @@ import Adapt
 using Scratch: @get_scratch!
 import Downloads, Serialization
 using ..Architectures
+using ..CachedFiles: install_file
 using ..Constants
 using ..LineShapes: AbstractLineProfile, Doppler, Lorentz, Voigt, SpeedDependentVoigt,
                     Rautian, SpeedDependentRautian, HartmannTran,

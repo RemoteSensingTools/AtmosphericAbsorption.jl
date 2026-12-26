@@ -63,7 +63,7 @@ lines = load_lines(port; mol=:CO2, iso=:main, ν_min=6300, ν_max=6400, min_stre
 
 ## 2. HITRAN direct download
 
-To fetch lines straight from hitran.org, make a remote `HitranPort(; edition)` handle and ask `load_lines` for a molecule + band — it downloads that window once into the scratch cache (with a `.meta.toml` alongside) and reuses it thereafter (`force=true` re-downloads). The handle carries no molecule or band, so define it once and reuse it across as many species as you like. This endpoint is public and needs no API key. hitran.org serves only the **current** HITRAN edition (HITRAN2024 at the time of writing); `edition` names the cache directory and is recorded as provenance, but it does not request an older edition. To use an older edition, load a local `.par` file with section 1. Please [cite](citing.md) the HITRAN edition you used.
+To fetch lines straight from hitran.org, make a remote `HitranPort(; edition)` handle and ask `load_lines` for a molecule + band — it downloads that window once into the scratch cache and reuses it thereafter (`force=true` re-downloads). The handle carries no molecule or band, so define it once and reuse it across as many species as you like. This endpoint is public and needs no API key. hitran.org serves only the **current** HITRAN edition (HITRAN2024 at the time of writing); `edition` is part of the cached file's name and is recorded as provenance, but it does not request an older edition; a download under another label gives a warning. To use an older edition, load a local `.par` file with section 1. Please [cite](citing.md) the HITRAN edition you used.
 
 ```julia
 using AtmosphericAbsorption
@@ -80,6 +80,8 @@ If you only want the raw `.par` on disk, `fetch_hitran` downloads it and returns
 ```julia
 path = fetch_hitran("CO2"; numin=6300, numax=6400, edition="HITRAN2024")
 ```
+
+Each file is named after the molecule, edition and wavenumber range, such as `O2_HITRAN2024_12885-13030.par`, so requests for different ranges, also from several processes at once, never replace each other's lines. A request that a cached file covers returns that file, which may then hold lines outside the requested range. An incomplete download is an error, and a cached file that no longer matches its recorded checksum is downloaded again. Files named only after the molecule (`O2.par`, from version 0.2.2 and earlier) are no longer used and can be deleted.
 
 The default HITRAN download provides the standard Voigt line parameters (air/self half-widths, pressure shifts, and temperature exponents). It does **not** carry first-order line-mixing coefficients — those, along with the speed-dependent and Hartmann–Tran parameters, come from the authenticated endpoint below, so a basic `.par` load applies no line mixing.
 

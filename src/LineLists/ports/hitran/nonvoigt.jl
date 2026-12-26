@@ -28,72 +28,48 @@ const _NONVOIGT_PARAMS = ["gamma_HT_0_air_296", "gamma_HT_2_air_296", "delta_HT_
     (isempty(t) || t == "#") ? NaN : parse(Float64, t)
 end
 
-# Cache is reusable only if it covers the window AND was fetched with the same parameter
-# set — otherwise a stale file (e.g. one without the line-mixing columns) is silently reused.
-function _nonvoigt_cache_ok(meta_path, numin, numax, req)
-    _hitran_cache_covers(meta_path, numin, numax) || return false
-    meta = try TOML.parsefile(meta_path) catch; return false end
-    get(meta, "request_params", nothing) == req
-end
+# The default label of these downloads.
+const _NONVOIGT_EDITION = "$HITRAN_EDITION-HT"
 
 """
-    fetch_hitran_nonvoigt(molecule; numin, numax, edition="HITRAN-HT", force=false) -> path
+    fetch_hitran_nonvoigt(molecule; numin, numax, edition="HITRAN2024-HT", force=false) -> path
 
 Download HITRAN line data **with non-Voigt (HT/SDV) parameters** for `molecule` over
-`[numin, numax]` via the authenticated API, caching the result with provenance. Needs an
-API key. Returns the local data-file path.
+`[numin, numax]` via the authenticated API and return the local path. Files are named, cached
+and checked as by [`fetch_hitran`](@ref). Needs an API key, but not to reuse a cached file.
 """
 function fetch_hitran_nonvoigt(molecule::Union{Integer,Symbol,AbstractString}; numin::Real = 0,
-                               numax::Real = 150000, edition::AbstractString = "HITRAN-HT",
+                               numax::Real = 150000, edition::AbstractString = _NONVOIGT_EDITION,
                                force::Bool = false)
     id = resolve_molecule(molecule)
     id < 1 && error("fetch_hitran_nonvoigt needs a specific molecule (e.g. :H2O), not :ALL")
     name = String(molecule_symbol(id))
-    dir = joinpath(_hitran_dir(), edition); mkpath(dir)
-    data, meta = joinpath(dir, "$name.data"), joinpath(dir, "$name.meta.toml")
-    req = join(["par_line"; _NONVOIGT_PARAMS], ",")
-    # Reuse a covering cache without needing an API key (offline/keyless re-runs),
-    # but only if it was fetched with the current parameter set.
-    if !force && isfile(data) && _nonvoigt_cache_ok(meta, numin, numax, req)
-        return data
-    end
-
-    key = hitran_api_key()
     ids = _hitran_iso_ids(id)
     isempty(ids) && error("no HITRAN isotopologues found for $name")
-    # Step 1: header (key in URL — kept in memory, never stored).
-    header_url = "$(_HITRAN_API)/$(key)/transitions?iso_ids_list=$(join(ids, ','))" *
-                 "&numin=$(numin)&numax=$(numax)&head=false&fixwidth=0&request_params=$(req)"
-    buf = IOBuffer()
-    Downloads.request(header_url; output = buf, throw = false)
-    m = match(r"\"data\":\s*\"([^\"]+)\"", String(take!(buf)))
-    m === nothing &&
-        error("HITRAN non-Voigt: no data file in the API response for $name " *
-              "(check the API key and that the molecule has HT parameters in this window).")
-
-    # Step 2: the (public) results file.
-    open(data, "w") do out
-        Downloads.request("$(_HITRAN_RESULTS)/$(m.captures[1])"; output = out, throw = false)
+    # A file fetched with other parameters (e.g. without the line-mixing columns) is not reused.
+    request_params = join(["par_line"; _NONVOIGT_PARAMS], ",")
+    return line_list(_hitran_dir(), name, edition, numin, numax;
+                     extension = ".data", force, request_params) do partial
+        # Step 1: header (key in URL — kept in memory, never stored).
+        lower, upper = _wavenumber_label.((numin, numax))
+        header_url = "$(_HITRAN_API)/$(hitran_api_key())/transitions?iso_ids_list=$(join(ids, ','))" *
+                     "&numin=$lower&numax=$upper&head=false&fixwidth=0&request_params=$request_params"
+        buf = IOBuffer()
+        Downloads.request(header_url; output = buf, throw = false)
+        m = match(r"\"data\":\s*\"([^\"]+)\"", String(take!(buf)))
+        m === nothing &&
+            error("HITRAN non-Voigt: no data file in the API response for $name " *
+                  "(check the API key and that the molecule has HT parameters in this window).")
+        # Step 2: the (public) results file.
+        data_file = String(m.captures[1])
+        download_records("$(_HITRAN_RESULTS)/$data_file", partial, "$name non-Voigt [$lower, $upper]")
+        return (; data_file)            # provenance WITHOUT the key/authenticated URL
     end
-    (isfile(data) && filesize(data) > 0 && _looks_like_par(data)) ||
-        (rm(data; force = true); error("HITRAN non-Voigt download empty/invalid for $name."))
-
-    open(meta, "w") do io          # provenance WITHOUT the key/authenticated URL
-        println(io, "molecule = \"", name, "\"")
-        println(io, "edition = \"", edition, "\"")
-        println(io, "numin = ", numin)
-        println(io, "numax = ", numax)
-        println(io, "request_params = \"", req, "\"")
-        println(io, "data_file = \"", m.captures[1], "\"")
-        println(io, "sha256 = \"", bytes2hex(SHA.sha256(read(data))), "\"")
-        println(io, "fetched = \"", Dates.today(), "\"")
-    end
-    return data
 end
 
 """
     load_hitran_nonvoigt(molecule; numin=0, numax=Inf, min_strength=0.0, FT=Float64,
-                         edition="HITRAN-HT", force=false) -> LineDatabase{FT}
+                         edition="HITRAN2024-HT", force=false) -> LineDatabase{FT}
 
 Fetch and parse HITRAN data with non-Voigt parameters into a `LineDatabase{FT}` whose
 advanced columns (γ2_air, δ2_air, η, νVC) are populated where HITRAN provides them; the
@@ -108,7 +84,7 @@ when HITRAN does not provide them. Pair with `profile = SpeedDependentVoigt()` o
 function load_hitran_nonvoigt(molecule::Union{Integer,Symbol,AbstractString}; numin::Real = 0,
                               numax::Real = Inf, min_strength::Real = 0.0,
                               FT::Type{<:AbstractFloat} = Float64,
-                              edition::AbstractString = "HITRAN-HT", force::Bool = false)
+                              edition::AbstractString = _NONVOIGT_EDITION, force::Bool = false)
     name = String(molecule_symbol(resolve_molecule(molecule)))
     path = fetch_hitran_nonvoigt(molecule; numin, numax = isfinite(numax) ? numax : 150000,
                                  edition, force)
