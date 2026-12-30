@@ -1,15 +1,19 @@
 #=
 MT_CKD water-vapor continuum (self + foreign), MT_CKD v4.2 (Mlawer et al. 2012). The AER
 reference coefficients ship bundled as data/mtckd.arrow (converted from the AER NetCDF).
-The continuum cross-section follows the LBLRTM convention:
+The continuum cross-section follows AER's mt_ckd_h2o module:
 
-  σ_self(ν,T) = C_self(ν)·radterm(ν,T)·(p_h2o/p_ref)·(T_ref/T)^texp(ν)
-  σ_for(ν,T)  = C_for(ν) ·radterm(ν,T)·(p_dry/p_ref)
+  σ_self(ν,T) = C_self(ν)·radterm(ν,T)·(p_h2o/p_ref)·(T_ref/T)·(T_ref/T)^texp(ν)
+  σ_for(ν,T)  = C_for(ν) ·radterm(ν,T)·(p_dry/p_ref)·(T_ref/T)
   radterm(ν,T) = ν·tanh(c₂·ν/2T)
 
 converting the AER coefficient [cm²/molec/cm⁻¹] into a cross-section [cm²/molecule]. The
 per-layer τ = (σ_self+σ_for)·n_h2o·Δz is an RT-side concern. The table covers
 ν ∈ [-20, 20000] cm⁻¹; outside, the continuum is zero.
+
+(p/p_ref)·(T_ref/T) is the collision partner's number density relative to the reference
+state (AER's `rho_rat`). The coefficients are defined against lines cut at 25 cm⁻¹ with the
+pedestal removed (`LineByLineModel(...; wing_cutoff=25, subtract_pedestal=true)`).
 =#
 
 const _MTCKD_PATH = joinpath(@__DIR__, "..", "..", "data", "mtckd.arrow")
@@ -83,11 +87,13 @@ end
 
 Total (self + foreign) H₂O continuum cross-section [cm²/molecule] on `band.ν` at
 temperature `T` [K] with H₂O and dry-air partial pressures `p_h2o`, `p_dry` [hPa].
+Matches AER's mt_ckd_h2o module (number-density factor `(p/p_ref)·(T_ref/T)` on both terms).
 """
 function h2o_continuum!(σ_out::AbstractVector{Float64}, band::MTCKDBand,
                         T::Real, p_h2o::Real, p_dry::Real)
     c₂ = C2_RAD
-    self_p, for_p = p_h2o / band.p_ref, p_dry / band.p_ref
+    ρ = band.T_ref / T
+    self_p, for_p = p_h2o / band.p_ref * ρ, p_dry / band.p_ref * ρ
     @inbounds for k in eachindex(band.ν)
         ν = band.ν[k]
         radterm = ν * tanh(c₂ * ν / (2 * T))

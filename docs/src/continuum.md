@@ -34,6 +34,10 @@ p_dry  = 988.0    # dry-air partial pressure [hPa]
 
 To convert to optical depth, multiply by the water-vapor number density and the path length over each layer in your RT code.
 
+::: tip Pairing with line-by-line H₂O
+MT_CKD's coefficients are defined against lines cut at 25 cm⁻¹ **with the pedestal removed** (each line minus its value at the cutoff). Add the continuum to `LineByLineModel(lines; wing_cutoff=25, subtract_pedestal=true)`; with the default (pedestal kept, or a wider cutoff) the pedestal and near wings are counted twice.
+:::
+
 ::: tip Temperature dependence
 The water-vapor **self-continuum strengthens as temperature drops** — it has a strong negative temperature coefficient. Evaluating it at a single representative temperature for a thick, cold layer will misestimate the absorption; sample it per layer at the layer temperature.
 :::

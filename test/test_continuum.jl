@@ -41,4 +41,12 @@ end
     # outside the table range (UV/Vis) → zero
     far = build_mtckd_band(tbl, collect(25000.0:10.0:26000.0))
     @test all(iszero, h2o_continuum(far, 296.0, 20.0, 993.0))
+    # number-density factor (p/p_ref)·(T_ref/T) on both terms, as AER's mt_ckd_h2o (rho_rat)
+    radterm(ν, T) = ν * tanh(AtmosphericAbsorption.Constants.C2_RAD * ν / (2T))
+    k = findfirst(>(0), band.C_for)
+    ν, ρ = band.ν[k], band.T_ref / 250.0
+    @test h2o_continuum(band, 250.0, 0.0, 993.0)[k] ≈
+          band.C_for[k] * radterm(ν, 250.0) * (993.0 / band.p_ref) * ρ rtol = 1e-12
+    @test h2o_continuum(band, 250.0, 20.0, 0.0)[k] ≈
+          band.C_self[k] * radterm(ν, 250.0) * (20.0 / band.p_ref) * ρ * ρ^band.texp[k] rtol = 1e-12
 end
